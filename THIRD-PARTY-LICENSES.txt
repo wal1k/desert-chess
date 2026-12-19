@@ -1,0 +1,5 @@
+DESERT CHESS — THIRD-PARTY LICENSES
+
+See LICENSES.txt for the consolidated third-party license notices and full
+license texts. Component-specific notices are also kept beside the relevant
+assets and engine documentation.

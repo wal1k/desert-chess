@@ -1,0 +1,2102 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#090a0b">
+  <meta name="description" content="Desert Chess — шахматы в браузере.">
+  <meta name="author" content="wal1k">
+  <meta name="license" content="GPL-3.0">
+  <title>Desert Chess</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='15' fill='%23e77d32'/%3E%3Cpath d='M17 48h31v-5H17zm4-7h24l-4-8 4-8-8-13-13 6 5 10-8 13zm11-22a3 3 0 1 0 0-6 3 3 0 0 0 0 6z' fill='%23140c07'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="./styles.css?v=20261219-marker-layer-fix">
+
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand" aria-label="Desert Chess">
+      <div class="brand-mark" aria-hidden="true" title="Desert Chess">
+        <svg viewBox="0 0 40 40" fill="none">
+          <path d="M8 33h25v-3H8v3Zm3-5h19l-3.6-7.2 2.1-5.7-5.1-8.4-9.4 2.5 2.6 7.1-5.6 7.1V28Z" fill="#111111"/>
+          <path d="M18.7 10.3a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5Z" fill="#111111"/>
+          <path d="m13.6 22.4 10.2-2.1" stroke="#111111" stroke-width="1.4" stroke-linecap="round"/>
+        </svg>
+      </div>
+      <div class="brand-copy">
+        <div class="brand-name">Desert Chess</div>
+        <div class="brand-legal">
+          <span>© 2026 wal1k · GPL-3.0</span>
+          <a class="licenses-button" href="./LICENSES.txt" title="Лицензии и уведомления об авторстве">Лицензии</a>
+        </div>
+      </div>
+    </div>
+    <div class="topbar-right">
+
+      <button class="button button-primary" id="newGameBtn" type="button">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 5v14M5 12h14" stroke-linecap="round"/></svg>
+        Новая партия
+      </button>
+    </div>
+  </header>
+
+  <main class="page">
+
+    <div class="workspace">
+      <section class="play-column" aria-label="Шахматная доска">
+        <div class="board-card">
+          <div class="board-top">
+            <div class="player-label"><span class="player-disc black"></span><span>Чёрные</span></div>
+            <div class="turn-label" id="turnLabel">Ход белых</div>
+            <div class="player-label"><span>Белые</span><span class="player-disc"></span></div>
+          </div>
+          <div class="board-stage">
+            <div class="evaluation-column" aria-label="Оценка позиции">
+              <div class="evaluation-bar" id="evaluationBar" role="img" aria-label="Оценка Stockfish: ещё не рассчитана">
+                <span class="evaluation-value" id="evaluationValue">…</span>
+              </div>
+            </div>
+            <div class="board-wrap">
+              <div class="board" id="board" role="grid" aria-label="Шахматная доска"></div>
+              <svg class="best-move-overlay" id="bestMoveOverlay" viewBox="0 0 800 800" aria-hidden="true" focusable="false">
+                <defs>
+                 <marker id="bestMoveArrowHead" markerWidth="42" markerHeight="42" refX="28" refY="21" orient="auto" markerUnits="userSpaceOnUse" viewBox="0 0 42 42">
+                  <path d="M4 6 L38 21 L4 36 L12 21 Z" fill="#63cfff"></path>
+                 </marker>
+                </defs>
+               <line class="best-move-arrow" id="bestMoveArrow" x1="0" y1="0" x2="0" y2="0" marker-end="url(#bestMoveArrowHead)"></line>
+              </svg>
+            </div>
+          </div>
+          <div class="board-footer">
+            <button class="button button-quiet flip-button" id="flipBtn" type="button" title="Перевернуть доску">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M4 8h15l-3-3m3 3-3 3M20 16H5l3 3m-3-3 3-3" stroke-linecap="round" stroke-linejoin="round"/></svg>
+              Перевернуть
+            </button>
+            <label class="best-move-toggle" for="bestMoveToggle" title="Показывать лучший ход Stockfish на доске">
+              <input id="bestMoveToggle" type="checkbox" checked>
+              <span>Стрелка лучшего хода</span>
+            </label>
+            <div class="nav-group" aria-label="Навигация по ходам">
+              <button class="button nav-button" id="firstBtn" type="button" title="К началу партии" aria-label="К началу партии"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M6 5v14M18 6l-8 6 8 6V6Z" stroke-linejoin="round"/></svg></button>
+              <button class="button nav-button" id="prevBtn" type="button" title="Предыдущий полуход" aria-label="Предыдущий полуход"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="m15 5-7 7 7 7" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+              <button class="button nav-button" id="nextBtn" type="button" title="Следующий полуход" aria-label="Следующий полуход"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="m9 5 7 7-7 7" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+              <button class="button nav-button" id="lastBtn" type="button" title="К последней позиции" aria-label="К последней позиции"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M18 5v14M6 6l8 6-8 6V6Z" stroke-linejoin="round"/></svg></button>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <aside class="notation-card" aria-label="Шахматная нотация">
+        <div class="panel-heading">
+          <div class="panel-heading-title">
+            <div class="panel-title">Ходы партии</div>
+            <div class="opening-name" id="openingName" aria-live="polite">Начальная позиция</div>
+          </div>
+          <div class="move-count" id="moveCount">0 полуходов</div>
+        </div>
+        <div class="notation-head"><span>№</span><span>Белые</span><span>Чёрные</span></div>
+        <div class="moves-list" id="movesList"><div class="empty-moves">Нет ходов</div></div>
+        <div class="notation-footer">
+          <div class="status-line"><span class="status-dot" id="statusDot"></span><span id="gameStatus" aria-live="polite">Ход белых</span></div>
+          <div class="notation-tools">
+            <button class="button button-quiet" id="undoBtn" type="button" disabled>Отменить ход</button>
+            <button class="button button-quiet pgn-export-button" id="copyPgnBtn" type="button" disabled title="Скопировать PGN">PGN</button>
+            <button class="button button-quiet pgn-import-button" id="importPgnBtn" type="button" title="Импортировать PGN" aria-label="Импортировать PGN">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M12 15V3m0 0L7.5 7.5M12 3l4.5 4.5M4 14v5a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-5" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            </button>
+            <button class="button button-quiet" id="analyseBtn" type="button" title="Полный анализ активной линии партии">Анализ</button>
+          </div>
+          <div class="engine-result" id="engineResult" aria-live="polite"></div>
+          <div class="analysis-report" id="analysisReport" aria-live="polite"></div>
+          <button class="button button-quiet" id="claimDrawBtn" type="button" hidden style="width:100%;margin-top:9px">Заявить ничью</button>
+        </div>
+      </aside>
+    </div>
+
+  </main>
+
+  <div class="promotion-backdrop" id="promotionBackdrop" hidden>
+    <div class="promotion-dialog" role="dialog" aria-modal="true" aria-labelledby="promotionTitle">
+      <div class="promotion-title" id="promotionTitle">Выберите фигуру для превращения</div>
+      <div class="promotion-choices" id="promotionChoices"></div>
+      <button class="button button-quiet promotion-cancel" id="promotionCancel" type="button">Отмена</button>
+    </div>
+  </div>
+  <div class="import-backdrop" id="importBackdrop" hidden>
+    <section class="import-dialog" role="dialog" aria-modal="true" aria-labelledby="importTitle" aria-describedby="importHint">
+      <div class="import-dialog-heading">
+        <div>
+          <div class="import-title" id="importTitle">Импорт партии</div>
+          <div class="import-hint" id="importHint">Вставьте запись PGN, чтобы загрузить партию на доску.</div>
+        </div>
+        <button class="import-close" id="closeImportBtn" type="button" aria-label="Закрыть окно">×</button>
+      </div>
+      <textarea class="import-textarea" id="pgnInput" spellcheck="false" placeholder='[Event "Casual Game"]&#10;[White "White"]&#10;[Black "Black"]&#10;&#10;1. e4 e5 2. Nf3 Nc6 3. Bb5 a6 1-0'></textarea>
+      <div class="import-error" id="importError" role="alert" aria-live="polite"></div>
+      <div class="import-actions">
+        <button class="button button-quiet" id="cancelImportBtn" type="button">Отмена</button>
+        <button class="button button-primary" id="confirmImportBtn" type="button">Импортировать</button>
+      </div>
+    </section>
+  </div>
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+  <script src="./wintrchess/wintrchess.js"></script>
+  <script type="module">
+    import { Chess } from './chess.js';
+    import { VariationLines } from './variationlines.js';
+    import { animatePieceMovement } from './animations.js';
+
+    const Wintr = window.WintrChess.create({ Chess });
+    const { MOVE_CATEGORIES, classifyMove, summarizeAccuracy, evaluationToWinPercent } = Wintr;
+
+    const START_FEN = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1';
+    const FILES = 'abcdefgh';
+    const $ = (id) => document.getElementById(id);
+
+    let game = new Chess(START_FEN);
+    let startingFen = START_FEN;
+    let records = [];
+    let variationLines = new VariationLines(startingFen, records);
+    let cursor = 0;
+    let flipped = false;
+    let selected = null;
+    let pendingPromotion = null;
+    let claimedResult = '';
+    let toastTimer = null;
+    const lineClassifications = new Map();
+    let batchAnalysis = null;
+    let batchAnalysisId = 0;
+    let analysisReportMode = 'none';
+    let analysisReportMessage = '';
+    let evaluationGraph = null;
+
+    // Incremental DOM/classification indexes: no full move-list rebuild per engine message.
+    const moveNodeIndex = new Map();
+    const moveLineDomIds = new Map();
+    let nextMoveLineDomId = 1;
+    let renderedActiveLineKey = '';
+    let classificationIndexDirty = true;
+    let classificationEdgesByFen = new Map();
+    let allClassificationEdges = [];
+    const classificationJobIds = new Map();
+    const classificationJobRegistry = new Map();
+    const classificationResults = new Map();
+    let nextClassificationJobId = 1;
+    const processedClassificationEdges = new Set();
+    const queuedClassificationEdges = new Set();
+    let classificationQueue = [];
+    let classificationQueueHead = 0;
+    let classificationDrainActive = false;
+    let openingHistoryIndexKey = '';
+    let openingHistoryIndex = [];
+
+    const GRAPH_MARK_COLORS = Object.freeze({
+      brilliant: '#72dfd3',
+      great: '#1c84d9',
+      inaccuracy: '#f0d46c',
+      tricky: '#9B51E0',
+      mistake: '#ff5405',
+      blunder: '#ff0000',
+    });
+
+    function recordToMove(record) {
+      return { from: record.from, to: record.to, ...(record.promotion ? { promotion: record.promotion } : {}) };
+    }
+
+    function rebuildGame() {
+      game = new Chess(startingFen);
+      for (const record of records.slice(0, cursor)) game.move(recordToMove(record));
+    }
+
+    function positionKey(fen) {
+      const parts = fen.split(' ');
+      return parts.slice(0, 4).join(' ');
+    }
+
+    function lineKey(line, lineStartingFen = startingFen) {
+      const movesKey = line.map(record => `${record.from}${record.to}${record.promotion || ''}:${positionKey(record.fen || '')}`).join('|');
+      return `${lineStartingFen}::${movesKey}`;
+    }
+
+    function positionFenAt(line, ply, lineStartingFen = startingFen) {
+      return ply === 0 ? lineStartingFen : line[ply - 1]?.fen || null;
+    }
+
+    function getLineMarkByKey(key, ply) {
+      return lineClassifications.get(key)?.get(ply) || null;
+    }
+
+    function setLineMarkByKey(key, ply, mark) {
+      let marks = lineClassifications.get(key);
+      if (!marks) lineClassifications.set(key, marks = new Map());
+      marks.set(ply, mark);
+    }
+
+    function getLineMark(line, ply, lineStartingFen = startingFen) {
+      return getLineMarkByKey(lineKey(line, lineStartingFen), ply);
+    }
+
+    function buildBranchLine(branchId) {
+      const branch = variationLines.getBranch(branchId);
+      if (!branch) return [];
+      const prefix = branch.parentBranchId
+        ? buildBranchLine(branch.parentBranchId).slice(0, variationLines.getBranchStartPly(branchId))
+        : variationLines.getMainline().slice(0, branch.anchorPly);
+      return prefix.concat(branch.moves.map(record => ({ ...record })));
+    }
+
+    function getMoveLineDomId(key) {
+      let id = moveLineDomIds.get(key);
+      if (!id) {
+        id = String(nextMoveLineDomId++);
+        moveLineDomIds.set(key, id);
+      }
+      return id;
+    }
+
+    function registerMoveNode(node, key, ply) {
+      const id = getMoveLineDomId(key);
+      node.dataset.markLineId = id;
+      node.dataset.markPly = String(ply);
+      moveNodeIndex.set(`${id}:${ply}`, node);
+    }
+
+    function getClassificationJobId(key) {
+      let id = classificationJobIds.get(key);
+      if (!id) {
+        id = nextClassificationJobId++;
+        classificationJobIds.set(key, id);
+      }
+      return id;
+    }
+
+    function addClassificationLine(line, lineStartingFen, seenLineKeys, byFen, jobsByKey) {
+      const key = lineKey(line, lineStartingFen);
+      if (seenLineKeys.has(key)) return;
+      seenLineKeys.add(key);
+      for (let ply = 1; ply <= line.length; ply += 1) {
+        const beforeFen = positionFenAt(line, ply - 1, lineStartingFen);
+        const afterFen = positionFenAt(line, ply, lineStartingFen);
+        const record = line[ply - 1];
+        const moveKey = `${record.from}${record.to}${record.promotion || ''}`;
+        // Shared prefixes across mainline/variations classify once, then fan
+        // the resulting UI mark out to each notation node.
+        const jobKey = `${beforeFen}\u0000${afterFen}\u0000${moveKey}`;
+        let job = jobsByKey.get(jobKey);
+        if (!job) {
+          job = classificationJobRegistry.get(jobKey);
+          if (!job) {
+            job = {
+              id: getClassificationJobId(jobKey),
+              jobKey,
+              beforeFen,
+              afterFen,
+              record,
+              paths: [],
+            };
+            classificationJobRegistry.set(jobKey, job);
+          } else {
+            // Reuse queued job objects so rebuilding the tree also refreshes
+            // their path fan-out instead of leaving stale DOM references.
+            job.beforeFen = beforeFen;
+            job.afterFen = afterFen;
+            job.record = record;
+          }
+          jobsByKey.set(jobKey, job);
+          for (const fen of [beforeFen, afterFen]) {
+            let list = byFen.get(fen);
+            if (!list) byFen.set(fen, list = []);
+            list.push(job);
+          }
+        }
+        job.paths.push({ lineKey: key, ply });
+      }
+    }
+
+    function rebuildClassificationEdgeIndex() {
+      const byFen = new Map();
+      const jobsByKey = new Map();
+      const seenLineKeys = new Set();
+      // Jobs may still be queued while the user creates/switches a variation.
+      // Clear and refill paths on the same objects so pending work targets the
+      // latest tree and can also fan out completed cached results.
+      for (const job of classificationJobRegistry.values()) job.paths = [];
+      addClassificationLine(variationLines.getMainline(), startingFen, seenLineKeys, byFen, jobsByKey);
+      for (const branch of variationLines.getAllBranches()) {
+        addClassificationLine(buildBranchLine(branch.id), startingFen, seenLineKeys, byFen, jobsByKey);
+      }
+      // A running batch owns a stable snapshot even if the user edits/navigates
+      // to another branch while analysis is in progress.
+      if (batchAnalysis) {
+        addClassificationLine(batchAnalysis.line, batchAnalysis.startingFen, seenLineKeys, byFen, jobsByKey);
+      }
+      classificationIndexDirty = false;
+      classificationEdgesByFen = byFen;
+      allClassificationEdges = [...jobsByKey.values()];
+      for (const job of allClassificationEdges) {
+        if (classificationResults.has(job.id)) {
+          applyClassificationResult(job, classificationResults.get(job.id));
+        }
+      }
+      queueReadyClassificationEdges();
+    }
+
+    function queueReadyClassificationEdges(fen = null) {
+      const candidates = fen ? (classificationEdgesByFen.get(fen) || []) : allClassificationEdges;
+      for (const job of candidates) {
+        if (processedClassificationEdges.has(job.id) || queuedClassificationEdges.has(job.id)) continue;
+        const beforeEval = analysisCache.get(job.beforeFen);
+        const afterEval = analysisCache.get(job.afterFen);
+        if (!beforeEval?.complete || !afterEval?.complete) continue;
+        queuedClassificationEdges.add(job.id);
+        classificationQueue.push(job);
+      }
+      if (!classificationDrainActive && classificationQueueHead < classificationQueue.length) {
+        void drainClassificationQueue();
+      }
+    }
+
+    function patchMoveMarkByKey(key, ply, mark) {
+      const lineDomId = moveLineDomIds.get(key);
+      const node = lineDomId ? moveNodeIndex.get(`${lineDomId}:${ply}`) : null;
+      if (node) {
+        node.querySelector(':scope > .move-mark')?.remove();
+        appendMoveMark(node, mark, true);
+      }
+      if (key === renderedActiveLineKey && ply === cursor) updateBoardClassificationBadge(mark);
+    }
+
+    function applyClassificationResult(job, mark) {
+      for (const path of job.paths) {
+        if (mark) {
+          const existing = getLineMarkByKey(path.lineKey, path.ply);
+          const changed = !existing
+            || existing.category !== mark.category
+            || existing.wintrCategory !== mark.wintrCategory
+            || existing.accuracy !== mark.accuracy
+            || existing.trickyDebugComment !== mark.trickyDebugComment;
+          if (changed) {
+            setLineMarkByKey(path.lineKey, path.ply, mark);
+            patchMoveMarkByKey(path.lineKey, path.ply, mark);
+          }
+        }
+        if (batchAnalysis && batchAnalysis.lineKey === path.lineKey) {
+          batchAnalysis.processedMoves.add(path.ply);
+        }
+      }
+    }
+
+    function processClassificationEdge(job) {
+      if (processedClassificationEdges.has(job.id)) return;
+      const beforeEval = analysisCache.get(job.beforeFen);
+      const afterEval = analysisCache.get(job.afterFen);
+      if (!beforeEval?.complete || !afterEval?.complete) return;
+      processedClassificationEdges.add(job.id);
+
+      const mark = classifyMove({
+        record: job.record,
+        beforeFen: job.beforeFen,
+        afterFen: job.afterFen,
+        beforeEval,
+        afterEval,
+      });
+      classificationResults.set(job.id, mark);
+      applyClassificationResult(job, mark);
+    }
+
+    async function drainClassificationQueue() {
+      if (classificationDrainActive) return;
+      classificationDrainActive = true;
+      const runEpoch = analysisEpoch;
+      try {
+        // Small batches yield to input, paint and accessibility work on the main thread.
+        while (classificationQueueHead < classificationQueue.length && runEpoch === analysisEpoch) {
+          const sliceStart = performance.now();
+          let processed = 0;
+          while (classificationQueueHead < classificationQueue.length && processed < 4 && performance.now() - sliceStart < 8) {
+            const edge = classificationQueue[classificationQueueHead++];
+            queuedClassificationEdges.delete(edge.id);
+            if (runEpoch === analysisEpoch) processClassificationEdge(edge);
+            processed += 1;
+          }
+          updateBatchProgress();
+          await new Promise(resolve => setTimeout(resolve, 0));
+        }
+      } finally {
+        classificationDrainActive = false;
+        if (classificationQueueHead >= classificationQueue.length) {
+          classificationQueue = [];
+          classificationQueueHead = 0;
+        }
+        updateBatchProgress();
+        if (classificationQueueHead < classificationQueue.length) void drainClassificationQueue();
+      }
+    }
+
+    function moveMarkTooltip(mark) {
+      if (!mark) return '';
+      const parts = [mark.name];
+      if (Number.isFinite(mark.deltaWin) && !mark.book) parts.push(`Потеря ${mark.deltaWin.toFixed(1)} п.п. Win%`);
+      if (mark.trickyDebugComment) parts.push(mark.trickyDebugComment);
+      return parts.join('\n');
+    }
+
+    function appendMoveMark(container, mark, compact = false) {
+      if (!mark) return;
+      const badge = document.createElement('span');
+      badge.className = `move-mark mark-${mark.key}${compact ? ' compact' : ''}`;
+      badge.textContent = mark.badge;
+      const tooltip = moveMarkTooltip(mark);
+      badge.title = tooltip;
+      badge.setAttribute('aria-label', tooltip);
+      // Also put the note on the move button itself, so the diagnostic is
+      // available when hovering the notation, not only the tiny category badge.
+      container.title = tooltip;
+      container.append(badge);
+    }
+
+    function repetitionCount() {
+      const keys = [positionKey(startingFen), ...records.slice(0, cursor).map(r => positionKey(r.fen))];
+      const current = positionKey(game.fen());
+      return keys.filter(key => key === current).length;
+    }
+
+    function gameState() {
+      if (claimedResult) return { done: true, text: claimedResult, claim: false };
+      const turn = game.turn() === 'w' ? 'белых' : 'чёрных';
+      if (game.isCheckmate()) return { done: true, text: `Мат. Победа ${game.turn() === 'w' ? 'чёрных' : 'белых'}.`, claim: false };
+      if (game.isStalemate()) return { done: true, text: 'Ничья — пат.', claim: false };
+      if (game.isInsufficientMaterial()) return { done: true, text: 'Ничья — недостаточно материала для мата.', claim: false };
+      const halfMoves = Number(game.fen().split(' ')[4] || 0);
+      if (halfMoves >= 150) return { done: true, text: 'Ничья — правило 75 ходов.', claim: false };
+      if (repetitionCount() >= 5) return { done: true, text: 'Ничья — пятикратное повторение позиции.', claim: false };
+      const claim = game.isThreefoldRepetition() || game.isDrawByFiftyMoves();
+      const reason = game.isThreefoldRepetition() ? 'Можно заявить ничью из-за троекратного повторения.' :
+        game.isDrawByFiftyMoves() ? 'Можно заявить ничью по правилу 50 ходов.' : '';
+      return {
+        done: false,
+        text: `Ход ${turn}${game.isCheck() ? ' · шах' : ''}${reason ? ` · ${reason}` : ''}`,
+        claim,
+      };
+    }
+
+    function squareToCoords(square) {
+      return { file: FILES.indexOf(square[0]), rank: Number(square[1]) - 1 };
+    }
+
+    function coordsToSquare(file, rank) { return `${FILES[file]}${rank + 1}`; }
+
+    function kingSquare(color) {
+      const board = game.board();
+      for (let row = 0; row < 8; row++) {
+        for (let col = 0; col < 8; col++) {
+          const p = board[row][col];
+          if (p && p.type === 'k' && p.color === color) return `${FILES[col]}${8 - row}`;
+        }
+      }
+      return null;
+    }
+
+    function bestMoveSquareCenter(square) {
+      if (!/^[a-h][1-8]$/.test(square || '')) return null;
+      const file = FILES.indexOf(square[0]);
+      const rank = Number(square[1]) - 1;
+      const visualCol = flipped ? 7 - file : file;
+      const visualRow = flipped ? rank : 7 - rank;
+      return {
+        x: (visualCol + 0.5) * 100,
+        y: (visualRow + 0.5) * 100,
+      };
+    }
+
+    function updateBestMoveArrow() {
+  const overlay = $('bestMoveOverlay');
+  const arrow = $('bestMoveArrow');
+  if (!overlay || !arrow) return;
+
+  const hide = () => overlay.setAttribute('hidden', '');
+
+  const toggle = $('bestMoveToggle');
+  const entry = analysisCache.get(game.fen());
+  const uci = entry?.bestMove || entry?.multiPV?.[1]?.bestMove || '';
+  const match = uci.match(/^([a-h][1-8])([a-h][1-8])(?:[qrbn])?$/);
+
+  if (!toggle?.checked || gameState().done || !match) {
+    hide();
+    return;
+  }
+
+  const from = bestMoveSquareCenter(match[1]);
+  const to = bestMoveSquareCenter(match[2]);
+  if (!from || !to) {
+    hide();
+    return;
+  }
+
+  const dx = to.x - from.x;
+  const dy = to.y - from.y;
+  const len = Math.hypot(dx, dy);
+  const endX = len > 20 ? to.x - (dx / len) * 18 : to.x;
+  const endY = len > 20 ? to.y - (dy / len) * 18 : to.y;
+
+  arrow.setAttribute('x1', String(from.x));
+  arrow.setAttribute('y1', String(from.y));
+  arrow.setAttribute('x2', String(endX));
+  arrow.setAttribute('y2', String(endY));
+  overlay.removeAttribute('hidden');
+    }
+
+    function renderBoard(movements = null) {
+      const boardEl = $('board');
+      const drawBoard = () => {
+        boardEl.replaceChildren();
+        const boardData = game.board();
+        const previous = cursor > 0 ? records[cursor - 1] : null;
+        const previousMark = previous ? getLineMark(records, cursor) : null;
+        const legalMoves = selected ? game.moves({ square: selected, verbose: true }) : [];
+        const destinations = new Map();
+        for (const move of legalMoves) destinations.set(move.to, move);
+        const checkKing = game.isCheck() ? kingSquare(game.turn()) : null;
+
+        for (let visualRow = 0; visualRow < 8; visualRow++) {
+          for (let visualCol = 0; visualCol < 8; visualCol++) {
+            const rank = flipped ? visualRow : 7 - visualRow;
+            const file = flipped ? 7 - visualCol : visualCol;
+            const square = coordsToSquare(file, rank);
+            const piece = boardData[7 - rank][file];
+            const cell = document.createElement('button');
+            cell.type = 'button';
+            cell.className = `square ${(file + rank) % 2 ? 'light' : 'dark'}`;
+            cell.setAttribute('role', 'gridcell');
+            cell.dataset.square = square;
+            cell.setAttribute('aria-label', `${square}${piece ? `, ${piece.color === 'w' ? 'белая' : 'чёрная'} ${piece.type}` : ''}`);
+            if (previous && (square === previous.from || square === previous.to)) cell.classList.add('last');
+            if (selected === square) cell.classList.add('selected');
+            if (checkKing === square) cell.classList.add('in-check');
+
+            if (piece) {
+              const img = document.createElement('img');
+              img.className = `piece-image ${piece.color === 'w' ? 'white' : 'black'}`;
+              img.alt = `${piece.color === 'w' ? 'Белая' : 'Чёрная'} фигура`;
+              img.draggable = false;
+              img.src = `./assets/pieces/desert/${piece.color}${piece.type.toLowerCase()}.svg`;
+              cell.append(img);
+            }
+
+            if (destinations.has(square)) {
+              const mark = document.createElement('span');
+              mark.className = piece ? 'legal-ring' : 'legal-dot';
+              cell.append(mark);
+            }
+
+            if (visualCol === 0) {
+              const rankLabel = document.createElement('span');
+              rankLabel.className = 'coord rank';
+              rankLabel.textContent = String(rank + 1);
+              cell.append(rankLabel);
+            }
+            if (visualRow === 7) {
+              const fileLabel = document.createElement('span');
+              fileLabel.className = 'coord file';
+              fileLabel.textContent = FILES[file];
+              cell.append(fileLabel);
+            }
+            if (previousMark && previous && square === previous.to) {
+              cell.append(createBoardMoveMark(previousMark));
+            }
+            cell.addEventListener('click', () => onSquareClick(square));
+            boardEl.append(cell);
+          }
+        }
+        updateBestMoveArrow();
+      };
+
+      if (movements?.length) {
+        animatePieceMovement(boardEl, movements, drawBoard);
+      } else {
+        drawBoard();
+      }
+    }
+
+    function createBoardMoveMark(mark) {
+      const badge = document.createElement('span');
+      badge.className = `board-move-mark mark-${mark.key}`;
+      badge.textContent = mark.badge;
+      badge.title = moveMarkTooltip(mark);
+      badge.setAttribute('aria-label', moveMarkTooltip(mark));
+      return badge;
+    }
+
+    // Classification changes are overlays, not board-position changes. Updating
+    // this single badge preserves the existing piece DOM and active Web Animations.
+    function updateBoardClassificationBadge(markOverride = undefined) {
+      const boardEl = $('board');
+      boardEl.querySelector('.board-move-mark')?.remove();
+      if (cursor <= 0) return;
+
+      const previous = records[cursor - 1];
+      const mark = markOverride === undefined ? getLineMark(records, cursor) : markOverride;
+      if (!previous || !mark) return;
+
+      const targetCell = boardEl.querySelector(`[data-square="${previous.to}"]`);
+      if (targetCell) targetCell.append(createBoardMoveMark(mark));
+    }
+
+    function renderMoves() {
+      const list = $('movesList');
+      list.replaceChildren();
+      moveNodeIndex.clear();
+      moveLineDomIds.clear();
+      nextMoveLineDomId = 1;
+      const mainline = variationLines.getMainline();
+      const mainlineKey = lineKey(mainline, startingFen);
+      const mainlineMarks = lineClassifications.get(mainlineKey);
+      renderedActiveLineKey = lineKey(records, startingFen);
+      const branchCount = variationLines.getAllBranches().length;
+      const n = mainline.length;
+      const mod10 = n % 10, mod100 = n % 100;
+      const noun = mod10 === 1 && mod100 !== 11 ? 'полуход' : (mod10 >= 2 && mod10 <= 4 && (mod100 < 12 || mod100 > 14)) ? 'полухода' : 'полуходов';
+      $('moveCount').textContent = `${n} ${noun}${branchCount ? ` · ${branchCount} вар.` : ''}`;
+
+      const activePath = variationLines.getActiveBranchPath();
+      const renderBranchGroup = (parentBranchId, anchorPly, target, depth = 0, parentMoves = mainline) => {
+        const branches = variationLines.getBranches(parentBranchId, anchorPly);
+        branches.forEach((branch, branchIndex) => {
+          const block = document.createElement('div');
+          block.className = 'variation-branch';
+          if (activePath.includes(branch.id)) block.classList.add('active-variation');
+
+          const anchorMove = anchorPly > 0 ? parentMoves[anchorPly - 1] : null;
+          const anchorText = anchorMove
+            ? `${anchorMove.number}${anchorMove.color === 'b' ? '...' : '.'} ${anchorMove.san}`
+            : 'начальная позиция';
+          const heading = document.createElement('div');
+          heading.className = 'variation-heading';
+          heading.textContent = `Вариант ${branchIndex + 1} · после ${anchorText}`;
+          block.append(heading);
+
+          const sequence = document.createElement('div');
+          sequence.className = 'variation-sequence';
+          const branchStart = variationLines.getBranchStartPly(branch.id);
+          const branchLine = buildBranchLine(branch.id);
+          const branchLineKey = lineKey(branchLine, startingFen);
+          const branchMarks = lineClassifications.get(branchLineKey);
+          branch.moves.forEach((record, moveIndex) => {
+            const step = document.createElement('div');
+            step.className = 'variation-step';
+            const moveButton = document.createElement('button');
+            moveButton.type = 'button';
+            moveButton.className = 'variation-move';
+            const prefix = record.color === 'b' ? `${record.number}... ` : `${record.number}. `;
+            moveButton.textContent = `${prefix}${record.san}`;
+            const branchPly = branchStart + moveIndex + 1;
+            appendMoveMark(moveButton, branchMarks?.get(branchPly) || null, true);
+            registerMoveNode(moveButton, branchLineKey, branchPly);
+            moveButton.setAttribute('aria-label', `Открыть вариант, ${prefix}${record.san}`);
+            if (activePath.includes(branch.id) && cursor === branchStart + moveIndex + 1) {
+              moveButton.classList.add('active');
+            }
+            moveButton.addEventListener('click', () => setVariationCursor(branch.id, moveIndex));
+            step.append(moveButton);
+
+            const children = variationLines.getBranches(branch.id, moveIndex + 1);
+            if (children.length) {
+              const nested = document.createElement('div');
+              nested.className = 'variation-nested';
+              renderBranchGroup(branch.id, moveIndex + 1, nested, depth + 1, branch.moves);
+              step.append(nested);
+            }
+            sequence.append(step);
+          });
+
+          const startBranches = variationLines.getBranches(branch.id, 0);
+          if (startBranches.length) {
+            const nested = document.createElement('div');
+            nested.className = 'variation-nested variation-nested-start';
+            renderBranchGroup(branch.id, 0, nested, depth + 1, branch.moves);
+            block.append(nested);
+          }
+          block.append(sequence);
+          target.append(block);
+        });
+      };
+
+      const renderMainlineAnchorBranches = (anchorPly) => {
+        const branches = variationLines.getBranches(null, anchorPly);
+        if (!branches.length) return;
+        const anchor = document.createElement('div');
+        anchor.className = 'variation-anchor';
+        renderBranchGroup(null, anchorPly, anchor, 0, mainline);
+        list.append(anchor);
+      };
+
+      if (!mainline.length) {
+        if (!branchCount) {
+          const empty = document.createElement('div');
+          empty.className = 'empty-moves';
+          empty.textContent = 'Нет ходов';
+          list.append(empty);
+        }
+        renderMainlineAnchorBranches(0);
+      } else {
+        renderMainlineAnchorBranches(0);
+        const rows = new Map();
+        mainline.forEach((record, index) => {
+          if (!rows.has(record.number)) rows.set(record.number, { number: record.number, white: null, black: null });
+          rows.get(record.number)[record.color === 'w' ? 'white' : 'black'] = { record, index };
+        });
+        let lastAnchor = 0;
+        for (const rowData of rows.values()) {
+          const row = document.createElement('div');
+          row.className = 'move-row';
+          const number = document.createElement('span');
+          number.className = 'move-number';
+          number.textContent = `${rowData.number}.`;
+          row.append(number);
+          for (const side of ['white', 'black']) {
+            const cell = document.createElement('button');
+            cell.type = 'button';
+            cell.className = 'move-cell';
+            const item = rowData[side];
+            if (item) {
+              cell.textContent = item.record.san;
+              appendMoveMark(cell, mainlineMarks?.get(item.index + 1) || null, true);
+              registerMoveNode(cell, mainlineKey, item.index + 1);
+              cell.setAttribute('aria-label', `${rowData.number}. ${side === 'white' ? 'Белые' : 'Чёрные'}: ${item.record.san}; показать основную линию`);
+              const sameAsActive = records[item.index] &&
+                records[item.index].from === item.record.from &&
+                records[item.index].to === item.record.to &&
+                (records[item.index].promotion || '') === (item.record.promotion || '');
+              if (cursor === item.index + 1 && sameAsActive) cell.classList.add('active');
+              if (cursor < item.index + 1) cell.classList.add('future');
+              cell.addEventListener('click', () => setMainlineCursor(item.index + 1));
+            } else {
+              cell.disabled = true;
+              cell.tabIndex = -1;
+            }
+            row.append(cell);
+          }
+          list.append(row);
+
+          const rowEndPly = Math.max(...['white', 'black'].map(side => rowData[side]?.index + 1 || 0));
+          for (let anchorPly = lastAnchor + 1; anchorPly <= rowEndPly; anchorPly++) {
+            renderMainlineAnchorBranches(anchorPly);
+          }
+          lastAnchor = rowEndPly;
+        }
+      }
+
+      const active = list.querySelector('.move-cell.active, .variation-move.active');
+      if (active) active.scrollIntoView({ block: 'nearest' });
+    }
+
+    function ensureOpeningHistoryIndex() {
+      const key = renderedActiveLineKey || lineKey(records, startingFen);
+      if (openingHistoryIndexKey === key && openingHistoryIndex.length === records.length + 1) return;
+      openingHistoryIndexKey = key;
+      openingHistoryIndex = new Array(records.length + 1);
+      let latest = null;
+      const firstName = Wintr.getOpeningName?.(startingFen);
+      if (firstName) latest = { eco: '', name: firstName };
+      openingHistoryIndex[0] = latest;
+      for (let ply = 1; ply <= records.length; ply += 1) {
+        const name = Wintr.getOpeningName?.(records[ply - 1].fen);
+        if (name) latest = { eco: '', name };
+        openingHistoryIndex[ply] = latest;
+      }
+    }
+
+    function updateOpeningDisplay() {
+      const label = $('openingName');
+      if (cursor === 0) {
+        label.textContent = 'Начальная позиция';
+        label.title = 'Начальная позиция партии';
+        return;
+      }
+      ensureOpeningHistoryIndex();
+      const opening = openingHistoryIndex[cursor] || null;
+      label.textContent = opening ? `${opening.eco ? `${opening.eco}: ` : ''}${opening.name}` : 'Неизвестный дебют';
+      label.title = label.textContent;
+    }
+
+    function renderStatus() {
+      const status = gameState();
+      $('gameStatus').textContent = status.text;
+      $('statusDot').classList.toggle('warning', status.done || game.isCheck());
+      $('turnLabel').textContent = status.done ? 'Партия завершена' : (game.turn() === 'w' ? 'Ход белых' : 'Ход чёрных');
+      $('undoBtn').disabled = cursor === 0;
+      $('copyPgnBtn').disabled = records.length === 0;
+      $('firstBtn').disabled = cursor === 0;
+      $('prevBtn').disabled = cursor === 0;
+      $('nextBtn').disabled = cursor >= records.length;
+      $('lastBtn').disabled = cursor >= records.length;
+      $('claimDrawBtn').hidden = !status.claim || status.done;
+      $('claimDrawBtn').textContent = game.isThreefoldRepetition() ? 'Заявить ничью · повторение' : 'Заявить ничью · 50 ходов';
+    }
+
+    function render(movements = null) {
+      renderBoard(movements);
+      renderMoves();
+      updateOpeningDisplay();
+      renderStatus();
+      updateEvaluationBar();
+      requestPositionAnalysis();
+      refreshAnalysisReportForActiveLine();
+    }
+
+    function setCursor(ply) {
+      const previousCursor = cursor;
+      const previousLine = records;
+      const target = Math.max(0, Math.min(previousLine.length, ply));
+      // Capture movement from the line currently on screen before setCursor()
+      // can switch back from a branch to its parent line at the branch anchor.
+      const movements = getCursorTransitionMovements(previousCursor, target, previousLine);
+      records = variationLines.setCursor(target);
+      cursor = Math.max(0, Math.min(records.length, target));
+      claimedResult = '';
+      selected = null;
+      closePromotion();
+      rebuildGame();
+      render(movements);
+    }
+
+    function getCursorTransitionMovements(previousCursor, target, activeRecords) {
+      if (Math.abs(target - previousCursor) !== 1) return null;
+
+      // The current game must match the old active line before it is changed.
+      // This also supports stepping back from the first move of a side branch.
+      const expectedCurrentFen = positionFenAt(activeRecords, previousCursor, startingFen);
+      if (!expectedCurrentFen || positionKey(expectedCurrentFen) !== positionKey(game.fen())) return null;
+
+      const backwards = target < previousCursor;
+      const record = backwards ? activeRecords[previousCursor - 1] : activeRecords[previousCursor];
+      if (!record) return null;
+      const from = backwards ? record.to : record.from;
+      const to = backwards ? record.from : record.to;
+      return buildPieceMovements(from, to);
+    }
+
+    function buildPieceMovements(from, to) {
+      const movements = [{ from, to }];
+      const piece = game.get(from);
+      const fileDelta = FILES.indexOf(to[0]) - FILES.indexOf(from[0]);
+
+      // The king moves two files during castling; animate the rook alongside it.
+      if (piece?.type === 'k' && Math.abs(fileDelta) === 2 && from[1] === to[1]) {
+        const rank = from[1];
+        if (from[0] === 'e' && to[0] === 'g') movements.push({ from: `h${rank}`, to: `f${rank}` });
+        else if (from[0] === 'e' && to[0] === 'c') movements.push({ from: `a${rank}`, to: `d${rank}` });
+        else if (from[0] === 'g' && to[0] === 'e') movements.push({ from: `f${rank}`, to: `h${rank}` });
+        else if (from[0] === 'c' && to[0] === 'e') movements.push({ from: `d${rank}`, to: `a${rank}` });
+      }
+
+      return movements;
+    }
+
+    function setMainlineCursor(ply) {
+      records = variationLines.useMainline();
+      cursor = records.length;
+      setCursor(ply);
+    }
+
+    function setVariationCursor(branchId, moveIndex) {
+      const branchStart = variationLines.activateBranch(branchId);
+      if (branchStart === null) return;
+      records = variationLines.getActiveLine();
+      setCursor(branchStart + moveIndex + 1);
+    }
+
+    function showToast(message) {
+      const toast = $('toast');
+      toast.textContent = message;
+      toast.classList.add('show');
+      clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => toast.classList.remove('show'), 1900);
+    }
+
+    function makeMove(from, to, promotion) {
+      if (gameState().done) return;
+      const color = game.turn();
+      const number = game.moveNumber();
+      let made;
+      try {
+        made = game.move({ from, to, ...(promotion ? { promotion } : {}) });
+      } catch (error) {
+        return;
+      }
+      if (!made) return;
+      const movements = [{ from: made.from, to: made.to }];
+      if (made.flags.includes('k')) movements.push({ from: `h${made.from[1]}`, to: `f${made.from[1]}` });
+      else if (made.flags.includes('q')) movements.push({ from: `a${made.from[1]}`, to: `d${made.from[1]}` });
+      const playedRecord = {
+        from: made.from, to: made.to, promotion: made.promotion || '',
+        san: made.san, color, number, fen: game.fen(),
+      };
+      variationLines.addMove(playedRecord, cursor);
+      classificationIndexDirty = true;
+      records = variationLines.getActiveLine();
+      cursor += 1;
+      selected = null;
+      claimedResult = '';
+      closePromotion();
+      render(movements);
+    }
+
+    function onSquareClick(square) {
+      if (gameState().done || pendingPromotion) return;
+      const piece = game.get(square);
+      if (selected) {
+        const choices = game.moves({ square: selected, verbose: true }).filter(move => move.to === square);
+        if (choices.length > 1 && choices.every(move => !!move.promotion)) {
+          openPromotion(selected, square, choices);
+          return;
+        }
+        if (choices.length === 1) {
+          makeMove(selected, square);
+          return;
+        }
+      }
+      if (piece && piece.color === game.turn()) {
+        selected = selected === square ? null : square;
+      } else {
+        selected = null;
+      }
+      renderBoard();
+    }
+
+    function openPromotion(from, to, choices) {
+      pendingPromotion = { from, to, choices };
+      const choicesEl = $('promotionChoices');
+      choicesEl.replaceChildren();
+      const color = game.turn();
+      for (const type of ['q', 'r', 'b', 'n']) {
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.className = 'promotion-choice';
+        button.setAttribute('aria-label', ({ q: 'Ферзь', r: 'Ладья', b: 'Слон', n: 'Конь' })[type]);
+        const image = document.createElement('img');
+        image.className = 'promotion-image';
+        image.alt = '';
+        image.src = `./assets/pieces/desert/${color}${type.toLowerCase()}.svg`;
+        button.append(image);
+        button.addEventListener('click', () => makeMove(from, to, type));
+        choicesEl.append(button);
+      }
+      $('promotionBackdrop').hidden = false;
+      $('promotionChoices').querySelector('button')?.focus();
+    }
+
+    function closePromotion() {
+      pendingPromotion = null;
+      $('promotionBackdrop').hidden = true;
+    }
+
+    function newGame() {
+      if (variationLines.hasContent() && !window.confirm('Начать новую партию? Текущая запись ходов и вариации будут очищены.')) return;
+      startingFen = START_FEN;
+      variationLines.reset(startingFen, []);
+      records = variationLines.getActiveLine();
+      cursor = 0;
+      selected = null;
+      claimedResult = '';
+      closePromotion();
+      game = new Chess(START_FEN);
+      resetAnalysisCache();
+      render();
+    }
+
+    function undoLastMove() {
+      if (cursor === 0) return;
+      setCursor(cursor - 1);
+    }
+
+    function copyText(text) {
+      if (navigator.clipboard && window.isSecureContext) {
+        navigator.clipboard.writeText(text).then(() => showToast('PGN скопирован')).catch(() => fallbackCopy(text));
+      } else fallbackCopy(text);
+    }
+
+    function fallbackCopy(text) {
+      const area = document.createElement('textarea');
+      area.value = text; area.style.position = 'fixed'; area.style.opacity = '0';
+      document.body.append(area); area.select();
+      try { document.execCommand('copy'); showToast('PGN скопирован'); }
+      catch { showToast('Не удалось скопировать текст'); }
+      area.remove();
+    }
+
+    function openPgnImport() {
+      $('importError').textContent = '';
+      $('importBackdrop').hidden = false;
+      $('pgnInput').focus();
+    }
+
+    function closePgnImport() {
+      $('importBackdrop').hidden = true;
+      $('importError').textContent = '';
+      $('importPgnBtn').focus();
+    }
+
+    function importPgn() {
+      const source = $('pgnInput').value.trim();
+      if (!source) {
+        $('importError').textContent = 'Вставьте текст партии в формате PGN.';
+        $('pgnInput').focus();
+        return;
+      }
+
+      try {
+        const importedGame = new Chess(START_FEN);
+        importedGame.loadPgn(source);
+        const history = importedGame.history({ verbose: true });
+        const headers = importedGame.getHeaders();
+        const fenTag = Object.entries(headers).find(([key]) => key.toLowerCase() === 'fen');
+        const importedStartFen = history.length
+          ? history[0].before
+          : (fenTag?.[1] || START_FEN);
+        const importedRecords = history.map(move => ({
+          from: move.from,
+          to: move.to,
+          promotion: move.promotion || '',
+          san: move.san,
+          color: move.color,
+          number: Number(move.before.split(' ')[5] || 1),
+          fen: move.after,
+        }));
+
+        startingFen = importedStartFen;
+        variationLines.reset(startingFen, importedRecords);
+        records = variationLines.getActiveLine();
+        cursor = 0;
+        selected = null;
+        claimedResult = '';
+        closePromotion();
+        game = new Chess(startingFen);
+        resetAnalysisCache({ preserveReport: true });
+        render();
+        $('pgnInput').value = '';
+        closePgnImport();
+        showToast(`PGN загружен · ${records.length} полуходов`);
+      } catch (error) {
+        $('importError').textContent = `Не удалось распознать PGN: ${error.message || 'проверьте запись и легальность ходов.'}`;
+      }
+    }
+
+    // Stockfish 19 analyzes positions in a single worker with MultiPV 2.
+    // The FEN cache is shared by live analysis and the full-line batch analysis.
+    let engineWorker = null;
+    let engineReady = false;
+    let engineMultiPVConfigured = false;
+    let engineBusy = false;
+    let stopRequested = false;
+    let currentSearchFen = null;
+    let currentSearchEpoch = 0;
+    let analysisEpoch = 0;
+    const analysisCache = new Map();
+    const engineQueue = [];
+    const ANALYSIS_DEPTH = 16;
+
+    function getAnalysisEntry(fen) {
+      let entry = analysisCache.get(fen);
+      if (!entry) {
+        entry = {
+          fen,
+          scoreCp: null,
+          mate: null,
+          depth: 0,
+          bestMove: '',
+          bestSan: '',
+          multiPV: { 1: null, 2: null },
+          multiPVByDepth: new Map(),
+          complete: false,
+          status: 'queued',
+        };
+        analysisCache.set(fen, entry);
+      }
+      return entry;
+    }
+
+    function evaluationText(entry) {
+      if (!entry) return '…';
+      if (entry.mate !== null) {
+        const sign = entry.mate > 0 ? '+' : entry.mate < 0 ? '−' : '';
+        return `${sign}M${Math.abs(entry.mate)}`;
+      }
+      if (entry.scoreCp === null) return '…';
+      const score = entry.scoreCp / 100;
+      return `${score > 0 ? '+' : ''}${score.toFixed(2)}`;
+    }
+
+    function whiteAdvantagePercent(entry) {
+      return evaluationToWinPercent(entry, 'w') ?? 50;
+    }
+
+    function updateEvaluationBar() {
+      const entry = analysisCache.get(game.fen());
+      const bar = $('evaluationBar');
+      const value = $('evaluationValue');
+      const percent = whiteAdvantagePercent(entry);
+      const whiteColor = '#eee8dc';
+      const blackColor = '#252525';
+      bar.style.background = flipped
+        ? `linear-gradient(to bottom, ${whiteColor} 0%, ${whiteColor} ${percent}%, ${blackColor} ${percent}%, ${blackColor} 100%)`
+        : `linear-gradient(to top, ${whiteColor} 0%, ${whiteColor} ${percent}%, ${blackColor} ${percent}%, ${blackColor} 100%)`;
+      value.textContent = evaluationText(entry);
+      const depth = entry?.depth ? `, глубина ${entry.depth}` : '';
+      const state = entry?.complete ? 'расчёт завершён' : entry?.status === 'partial' ? 'сохранён частичный результат' : entry?.status === 'running' ? 'выполняется расчёт' : 'ожидает расчёта';
+      bar.setAttribute('aria-label', `Оценка Stockfish: ${evaluationText(entry)}, ${Math.round(percent)}% в пользу белых${depth}, ${state}`);
+      bar.classList.toggle('is-thinking', !!entry && !entry.complete && entry.status !== 'error');
+    }
+
+    function updateAnalysisText(entry, message = '') {
+      if (message) {
+        $('engineResult').textContent = message;
+        return;
+      }
+      if (!entry || (entry.scoreCp === null && entry.mate === null)) {
+        $('engineResult').textContent = entry?.status === 'error'
+          ? 'Не удалось получить анализ этой позиции.'
+          : entry?.status === 'running' ? 'Stockfish анализирует текущую позицию…'
+          : entry?.status === 'queued' ? 'Позиция в очереди на анализ Stockfish…'
+          : 'Ожидание анализа позиции…';
+        return;
+      }
+      const depth = entry.depth ? ` · глубина ${entry.depth}` : '';
+      const best = entry.bestSan ? ` · лучший ход: ${entry.bestSan}` : '';
+      const pending = entry.complete ? '' : ' · анализ продолжается';
+      $('engineResult').textContent = `Оценка ${evaluationText(entry)}${depth}${best}${pending}`;
+    }
+
+    function resetAnalysisCache({ preserveReport = false } = {}) {
+      analysisEpoch += 1;
+      analysisCache.clear();
+      engineQueue.length = 0;
+      lineClassifications.clear();
+      processedClassificationEdges.clear();
+      queuedClassificationEdges.clear();
+      classificationJobRegistry.clear();
+      classificationResults.clear();
+      classificationQueue = [];
+      classificationQueueHead = 0;
+      classificationEdgesByFen = new Map();
+      allClassificationEdges = [];
+      classificationIndexDirty = true;
+      classificationJobIds.clear();
+      nextClassificationJobId = 1;
+      openingHistoryIndexKey = '';
+      openingHistoryIndex = [];
+      batchAnalysis = null;
+      $('analyseBtn').disabled = false;
+      if (!preserveReport) {
+        analysisReportMode = 'none';
+        analysisReportMessage = '';
+        if (evaluationGraph?.animationId) cancelAnimationFrame(evaluationGraph.animationId);
+        evaluationGraph?.resizeObserver?.disconnect();
+        evaluationGraph = null;
+        $('analysisReport').replaceChildren();
+      } else if (analysisReportMode !== 'none') {
+        renderAnalysisProgressReport('Новая партия загружена · запустите анализ для построения оценки.');
+      }
+      if (engineWorker && engineBusy && !stopRequested) {
+        stopRequested = true;
+        engineWorker.postMessage('stop');
+      }
+      updateEvaluationBar();
+      $('engineResult').textContent = '';
+    }
+
+    function sanForUci(fen, uci) {
+      if (!uci || uci === '(none)' || uci === '0000' || uci.length < 4) return '';
+      try {
+        const probe = new Chess(fen);
+        const move = probe.move({ from: uci.slice(0, 2), to: uci.slice(2, 4), ...(uci[4] ? { promotion: uci[4] } : {}) });
+        return move ? move.san : uci;
+      } catch { return uci; }
+    }
+
+    function handleEngineFailure(failedFen = null) {
+      engineBusy = false;
+      stopRequested = false;
+      engineReady = false;
+      engineMultiPVConfigured = false;
+      engineWorker = null;
+      currentSearchFen = null;
+      const failedFens = new Set(engineQueue);
+      engineQueue.length = 0;
+      if (failedFen) failedFens.add(failedFen);
+      for (const fen of failedFens) {
+        const entry = getAnalysisEntry(fen);
+        entry.status = 'error';
+      }
+      updateEvaluationBar();
+      if (game && failedFens.has(game.fen())) {
+        updateAnalysisText(getAnalysisEntry(game.fen()), 'Не удалось запустить Stockfish. Откройте сайт через локальный HTTP-сервер.');
+      }
+      if (batchAnalysis) failBatchAnalysis('Полный анализ не завершён: Stockfish недоступен. Запустите сайт через локальный HTTP-сервер.');
+    }
+
+    function ensureEngineWorker() {
+      if (engineWorker) return true;
+      try {
+        engineMultiPVConfigured = false;
+        engineWorker = new Worker('./stockfish-19-lite-single.js');
+        engineWorker.onmessage = event => handleEngineMessage(event.data);
+        engineWorker.onerror = () => handleEngineFailure(currentSearchFen);
+        engineWorker.postMessage('uci');
+        return true;
+      } catch (error) {
+        console.error('Не удалось создать Stockfish Worker:', error);
+        handleEngineFailure();
+        return false;
+      }
+    }
+
+    function startEngineSearch(fen) {
+      if (!engineWorker || !engineReady || !engineMultiPVConfigured || engineBusy) return;
+      const entry = getAnalysisEntry(fen);
+      if (entry.complete) return;
+      engineBusy = true;
+      stopRequested = false;
+      currentSearchFen = fen;
+      currentSearchEpoch = analysisEpoch;
+      // A restarted search (after navigation or a batch-priority stop) must
+      // not mix old partial MultiPV lines with the new search.
+      entry.scoreCp = null;
+      entry.mate = null;
+      entry.depth = 0;
+      entry.bestMove = '';
+      entry.bestSan = '';
+      entry.multiPV = { 1: null, 2: null };
+      entry.multiPVByDepth.clear();
+      entry.status = 'running';
+      updateEvaluationBar();
+      updateBestMoveArrow();
+      if (game.fen() === fen) updateAnalysisText(entry);
+      engineWorker.postMessage(`position fen ${fen}`);
+      engineWorker.postMessage(`go depth ${ANALYSIS_DEPTH}`);
+    }
+
+    function pumpEngineQueue() {
+      if (engineBusy || !engineReady || !engineWorker) return;
+      while (engineQueue.length) {
+        const fen = engineQueue.shift();
+        const entry = getAnalysisEntry(fen);
+        if (entry.complete) continue;
+        startEngineSearch(fen);
+        return;
+      }
+    }
+
+    function enqueueAnalysis(fen, priority = false) {
+      if (!fen) return;
+      const entry = getAnalysisEntry(fen);
+      if (entry.complete || (engineBusy && currentSearchFen === fen) || engineQueue.includes(fen)) return;
+      entry.status = 'queued';
+      if (priority) engineQueue.unshift(fen);
+      else engineQueue.push(fen);
+      if (!ensureEngineWorker()) return;
+      pumpEngineQueue();
+    }
+
+    function requestPositionAnalysis() {
+      const currentFen = game.fen();
+      const previousFen = cursor > 0 ? positionFenAt(records, cursor - 1, startingFen) : null;
+      // During a full-line run, preserve its ordered queue and append live requests behind it.
+      if (batchAnalysis) {
+        if (previousFen) enqueueAnalysis(previousFen);
+        enqueueAnalysis(currentFen);
+      } else {
+        const targets = [...new Set([previousFen, currentFen].filter(Boolean))];
+        const targetSet = new Set(targets);
+        const priorityQueue = targets.filter(fen => !getAnalysisEntry(fen).complete && !(engineBusy && currentSearchFen === fen));
+        engineQueue.splice(0, engineQueue.length, ...priorityQueue);
+        for (const fen of priorityQueue) getAnalysisEntry(fen).status = 'queued';
+        ensureEngineWorker();
+        if (engineBusy && !targetSet.has(currentSearchFen) && !stopRequested) {
+          stopRequested = true;
+          engineWorker.postMessage('stop');
+        } else {
+          pumpEngineQueue();
+        }
+      }
+      // Rebuild edge references once when the active line/tree changes; finished
+      // FENs then unlock only the adjacent move classifications.
+      if (classificationIndexDirty) rebuildClassificationEdgeIndex();
+
+      // The panel and board overlay always reflect the selected cursor position,
+      // not the last move that happened to be played or analyzed.
+      updateAnalysisText(getAnalysisEntry(currentFen));
+      updateBestMoveArrow();
+    }
+
+    function ensureAnalysisReportShell() {
+      const root = $('analysisReport');
+      if (evaluationGraph && root.contains(evaluationGraph.wrapper)) return evaluationGraph;
+
+      root.replaceChildren();
+      const heading = document.createElement('div');
+      heading.className = 'evaluation-graph-heading';
+      heading.textContent = 'Оценка партии · 50% = 0.00';
+
+      const wrapper = document.createElement('div');
+      wrapper.className = 'evaluation-graph-wrap';
+      const canvas = document.createElement('canvas');
+      canvas.className = 'evaluation-graph-canvas';
+      canvas.tabIndex = 0;
+      canvas.setAttribute('role', 'slider');
+      canvas.setAttribute('aria-label', 'Интерактивный график оценки партии. Перемещайтесь стрелками или наведите курсор для перехода по ходам.');
+      canvas.setAttribute('aria-valuemin', '0');
+      canvas.setAttribute('aria-valuenow', String(cursor));
+      const tooltip = document.createElement('div');
+      tooltip.className = 'evaluation-graph-tooltip';
+      tooltip.hidden = true;
+      wrapper.append(canvas, tooltip);
+      root.append(heading, wrapper);
+
+      const details = document.createElement('div');
+      details.className = 'analysis-report-details';
+      root.append(details);
+
+      const graph = {
+        wrapper,
+        canvas,
+        tooltip,
+        details,
+        ctx: canvas.getContext('2d'),
+        line: [],
+        marks: [],
+        entries: [],
+        values: [],
+        cursor: 0,
+        hoverPly: null,
+        pointerPosition: null,
+        animationId: 0,
+        resizeObserver: null,
+        dragging: false,
+        lastNavigationPly: null,
+      };
+      evaluationGraph = graph;
+
+      const pointerPly = event => {
+        const rect = canvas.getBoundingClientRect();
+        const ratio = Math.max(0, Math.min(1, (event.clientX - rect.left) / Math.max(1, rect.width)));
+        return Math.round(ratio * graph.line.length);
+      };
+      const navigateFromPointer = (event, shouldNavigate) => {
+        const ply = pointerPly(event);
+        graph.hoverPly = ply;
+        graph.pointerPosition = { x: event.clientX, y: event.clientY };
+        updateGraphTooltip(graph, ply, event.clientX, event.clientY);
+        drawEvaluationGraph(graph);
+        if (shouldNavigate && ply !== cursor && graph.lastNavigationPly !== ply) {
+          graph.lastNavigationPly = ply;
+          setCursor(ply);
+          graph.lastNavigationPly = null;
+          // setCursor() may switch from a variation to its parent line.
+          const nextPly = Math.max(0, Math.min(graph.line.length, ply));
+          graph.hoverPly = nextPly;
+          updateGraphTooltip(graph, nextPly, event.clientX, event.clientY);
+          drawEvaluationGraph(graph);
+        }
+      };
+
+      canvas.addEventListener('pointermove', event => {
+        navigateFromPointer(event, event.pointerType === 'mouse' || graph.dragging);
+      });
+      canvas.addEventListener('pointerdown', event => {
+        graph.dragging = true;
+        graph.lastNavigationPly = null;
+        try { canvas.setPointerCapture(event.pointerId); } catch { /* capture is optional */ }
+        navigateFromPointer(event, true);
+      });
+      const stopDragging = () => { graph.dragging = false; graph.lastNavigationPly = null; };
+      canvas.addEventListener('pointerup', stopDragging);
+      canvas.addEventListener('pointercancel', stopDragging);
+      canvas.addEventListener('lostpointercapture', stopDragging);
+      canvas.addEventListener('pointerleave', () => {
+        if (!graph.dragging) {
+          graph.hoverPly = null;
+          graph.pointerPosition = null;
+          tooltip.hidden = true;
+          drawEvaluationGraph(graph);
+        }
+      });
+      canvas.addEventListener('keydown', event => {
+        if (event.key === 'ArrowLeft' || event.key === 'ArrowRight' || event.key === 'Home' || event.key === 'End') {
+          event.preventDefault();
+          const target = event.key === 'Home' ? 0 : event.key === 'End' ? graph.line.length : cursor + (event.key === 'ArrowLeft' ? -1 : 1);
+          setCursor(target);
+          canvas.setAttribute('aria-valuenow', String(cursor));
+        }
+      });
+
+      if (typeof ResizeObserver !== 'undefined') {
+        graph.resizeObserver = new ResizeObserver(() => resizeEvaluationGraph(graph));
+        graph.resizeObserver.observe(wrapper);
+      } else {
+        window.addEventListener('resize', () => resizeEvaluationGraph(graph), { passive: true });
+      }
+      requestAnimationFrame(() => resizeEvaluationGraph(graph));
+      return graph;
+    }
+
+    function resizeEvaluationGraph(graph) {
+      if (!graph?.canvas?.isConnected) return;
+      const rect = graph.canvas.getBoundingClientRect();
+      if (!rect.width) return;
+      const ratio = Math.min(window.devicePixelRatio || 1, 2);
+      const width = Math.max(1, Math.round(rect.width * ratio));
+      const height = Math.max(1, Math.round(rect.height * ratio));
+      if (graph.canvas.width !== width || graph.canvas.height !== height) {
+        graph.canvas.width = width;
+        graph.canvas.height = height;
+      }
+      graph.ctx = graph.canvas.getContext('2d');
+      graph.ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
+      graph.width = rect.width;
+      graph.height = rect.height;
+      drawEvaluationGraph(graph);
+    }
+
+    function interpolateGraphValues(values, count) {
+      if (!values.length) return Array(count).fill(50);
+      if (count <= 1) return [values[0] ?? 50];
+      if (values.length === 1) return Array(count).fill(values[0]);
+      return Array.from({ length: count }, (_, index) => {
+        const source = index * (values.length - 1) / (count - 1);
+        const left = Math.floor(source);
+        const right = Math.min(values.length - 1, left + 1);
+        const ratio = source - left;
+        return values[left] * (1 - ratio) + values[right] * ratio;
+      });
+    }
+
+    function fillMissingEvaluationValues(rawValues) {
+      if (!rawValues.length) return [50];
+      const known = rawValues.map((value, index) => Number.isFinite(value) ? index : -1).filter(index => index >= 0);
+      if (!known.length) return rawValues.map(() => 50);
+      const values = [...rawValues];
+      const first = known[0];
+      if (first > 0) {
+        // Opening positions skipped by the engine start at equality and ease
+        // into the first actual engine evaluation instead of showing blanks.
+        for (let i = 0; i <= first; i += 1) values[i] = 50 + (rawValues[first] - 50) * (i / first);
+      }
+      for (let k = 0; k < known.length - 1; k += 1) {
+        const left = known[k], right = known[k + 1];
+        for (let i = left + 1; i < right; i += 1) {
+          const t = (i - left) / (right - left);
+          values[i] = rawValues[left] + (rawValues[right] - rawValues[left]) * t;
+        }
+      }
+      const last = known[known.length - 1];
+      for (let i = last + 1; i < values.length; i += 1) values[i] = rawValues[last];
+      return values.map(value => Math.max(0, Math.min(100, Number.isFinite(value) ? value : 50)));
+    }
+
+    function updateEvaluationGraph(line = records, lineStartingFen = startingFen) {
+      if (!evaluationGraph || !evaluationGraph.wrapper.isConnected) return;
+      const graph = evaluationGraph;
+      const previousLineKey = graph.line.length ? lineKey(graph.line, graph.lineStartingFen || startingFen) : '';
+      const nextLineKey = lineKey(line, lineStartingFen);
+      if (previousLineKey && previousLineKey !== nextLineKey) {
+        graph.hoverPly = null;
+        graph.pointerPosition = null;
+        graph.tooltip.hidden = true;
+        graph.lastNavigationPly = null;
+      }
+      graph.line = line;
+      graph.lineStartingFen = lineStartingFen;
+      graph.cursor = Math.max(0, Math.min(line.length, cursor));
+      const graphLineMarks = lineClassifications.get(lineKey(line, lineStartingFen));
+      graph.marks = line.map((record, index) => graphLineMarks?.get(index + 1) || null);
+      const fens = [lineStartingFen, ...line.map(record => record.fen)];
+      graph.entries = fens.map(fen => analysisCache.get(fen) || null);
+      const rawValues = graph.entries.map(entry => {
+        const value = evaluationToWinPercent(entry, 'w');
+        return Number.isFinite(value) ? value : null;
+      });
+      const targetValues = fillMissingEvaluationValues(rawValues);
+      const oldValues = graph.values.length ? interpolateGraphValues(graph.values, targetValues.length) : targetValues;
+      const changed = oldValues.length !== targetValues.length || oldValues.some((value, index) => Math.abs(value - targetValues[index]) > 0.05);
+      if (changed && graph.values.length && graph.canvas.isConnected) {
+        if (graph.animationId) cancelAnimationFrame(graph.animationId);
+        const start = performance.now();
+        const duration = 260;
+        const startValues = oldValues;
+        const reducedMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+        if (reducedMotion) {
+          graph.values = targetValues;
+        } else {
+          const animate = now => {
+            const progress = Math.min(1, (now - start) / duration);
+            const eased = 1 - Math.pow(1 - progress, 3);
+            graph.values = targetValues.map((target, index) => startValues[index] + (target - startValues[index]) * eased);
+            drawEvaluationGraph(graph);
+            if (progress < 1) graph.animationId = requestAnimationFrame(animate);
+            else graph.animationId = 0;
+          };
+          graph.animationId = requestAnimationFrame(animate);
+        }
+      } else {
+        graph.values = targetValues;
+      }
+      graph.canvas.setAttribute('aria-valuemax', String(line.length));
+      graph.canvas.setAttribute('aria-valuenow', String(graph.cursor));
+      graph.canvas.setAttribute('aria-valuetext', `Полуход ${graph.cursor} из ${line.length}`);
+      drawEvaluationGraph(graph);
+    }
+
+    function traceSmoothGraphCurve(ctx, points) {
+      if (!points.length) return;
+      ctx.moveTo(points[0].x, points[0].y);
+      if (points.length === 1) {
+        ctx.lineTo(points[0].x + 0.01, points[0].y);
+        return;
+      }
+
+      // Catmull-Rom-to-Bezier interpolation keeps the curve on every sample
+      // point. This is important because category dots are positioned at those
+      // exact samples; midpoint-based quadratic smoothing visibly displaced them.
+      for (let index = 0; index < points.length - 1; index += 1) {
+        const previous = points[Math.max(0, index - 1)];
+        const current = points[index];
+        const next = points[index + 1];
+        const following = points[Math.min(points.length - 1, index + 2)];
+
+        const control1 = {
+          x: current.x + (next.x - previous.x) / 6,
+          y: current.y + (next.y - previous.y) / 6,
+        };
+        const control2 = {
+          x: next.x - (following.x - current.x) / 6,
+          y: next.y - (following.y - current.y) / 6,
+        };
+        ctx.bezierCurveTo(
+          control1.x, control1.y,
+          control2.x, control2.y,
+          next.x, next.y,
+        );
+      }
+    }
+
+    function drawEvaluationGraph(graph) {
+      if (!graph?.ctx || !graph.canvas.isConnected) return;
+      const rect = graph.canvas.getBoundingClientRect();
+      const width = graph.width || rect.width;
+      const height = graph.height || rect.height;
+      if (!width || !height) return;
+      const ctx = graph.ctx;
+      const left = 2, right = width - 2, top = 9, bottom = height - 19;
+      const plotHeight = Math.max(1, bottom - top);
+      const values = graph.values.length ? graph.values : Array(graph.line.length + 1).fill(50);
+      const maxPly = Math.max(1, values.length - 1);
+      const points = values.map((value, index) => ({
+        x: left + (right - left) * index / maxPly,
+        y: bottom - (Math.max(0, Math.min(100, value)) / 100) * plotHeight,
+      }));
+
+      ctx.clearRect(0, 0, width, height);
+      ctx.fillStyle = '#121a20';
+      ctx.fillRect(0, 0, width, height);
+
+      // White area below the curve; the dark canvas above it represents Black's advantage.
+      ctx.beginPath();
+      traceSmoothGraphCurve(ctx, points);
+      ctx.lineTo(points[points.length - 1].x, bottom);
+      ctx.lineTo(points[0].x, bottom);
+      ctx.closePath();
+      ctx.fillStyle = '#e7e2da';
+      ctx.fill();
+
+      const equalityY = top + plotHeight / 2;
+      ctx.beginPath();
+      ctx.moveTo(left, equalityY);
+      ctx.lineTo(right, equalityY);
+      ctx.strokeStyle = 'rgba(255,255,255,.34)';
+      ctx.lineWidth = 1;
+      ctx.setLineDash([4, 4]);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.font = '8px Inter, system-ui, sans-serif';
+      ctx.textBaseline = 'middle';
+      ctx.textAlign = 'left';
+      ctx.fillStyle = '#fff';
+      ctx.fillText('50% · 0.00', left + 4, equalityY - 7);
+
+      ctx.beginPath();
+      traceSmoothGraphCurve(ctx, points);
+      ctx.strokeStyle = '#263039';
+      ctx.lineWidth = 4.2;
+      ctx.lineJoin = 'round';
+      ctx.lineCap = 'round';
+      ctx.stroke();
+      ctx.beginPath();
+      traceSmoothGraphCurve(ctx, points);
+      ctx.strokeStyle = '#f7f2eb';
+      ctx.lineWidth = 2.1;
+      ctx.lineJoin = 'round';
+      ctx.lineCap = 'round';
+      ctx.stroke();
+
+      // Only meaningful tactical/error categories get dots, keeping the plot clean.
+      const markedCategories = new Set(Object.keys(GRAPH_MARK_COLORS));
+      for (let index = 0; index < graph.marks.length; index += 1) {
+        const mark = graph.marks[index];
+        if (!mark || !markedCategories.has(mark.key)) continue;
+        const point = points[index + 1];
+        if (!point) continue;
+        ctx.beginPath();
+        ctx.arc(point.x, point.y, 5.2, 0, Math.PI * 2);
+        ctx.fillStyle = '#101519';
+        ctx.fill();
+        ctx.beginPath();
+        ctx.arc(point.x, point.y, 3.6, 0, Math.PI * 2);
+        ctx.fillStyle = GRAPH_MARK_COLORS[mark.key];
+        ctx.fill();
+      }
+
+      const cursorPoint = points[Math.max(0, Math.min(points.length - 1, graph.cursor))];
+      if (cursorPoint) {
+        ctx.beginPath();
+        ctx.moveTo(cursorPoint.x, top);
+        ctx.lineTo(cursorPoint.x, bottom);
+        ctx.strokeStyle = '#e7a66f';
+        ctx.lineWidth = 1.5;
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.arc(cursorPoint.x, cursorPoint.y, 3.5, 0, Math.PI * 2);
+        ctx.fillStyle = '#e7a66f';
+        ctx.fill();
+      }
+
+      ctx.fillStyle = '#918b84';
+      ctx.font = '9px Inter, system-ui, sans-serif';
+      ctx.textBaseline = 'middle';
+      ctx.textAlign = 'left';
+      ctx.fillText('0', left, height - 8);
+      ctx.textAlign = 'right';
+      ctx.fillText(String(graph.line.length), right, height - 8);
+
+      if (graph.hoverPly !== null && graph.hoverPly !== undefined && graph.hoverPly < points.length) {
+        const point = points[graph.hoverPly];
+        ctx.beginPath();
+        ctx.arc(point.x, point.y, 7, 0, Math.PI * 2);
+        ctx.strokeStyle = '#fff';
+        ctx.lineWidth = 1.2;
+        ctx.stroke();
+      }
+    }
+
+    function graphMoveLabel(record) {
+      if (!record) return 'Начальная позиция';
+      return record.color === 'w' ? `${record.number}. ${record.san}` : `${record.number}... ${record.san}`;
+    }
+
+    function updateGraphTooltip(graph, ply, clientX = null, clientY = null) {
+      const record = ply > 0 ? graph.line[ply - 1] : null;
+      const entry = graph.entries[ply] || null;
+      const mark = ply > 0 ? graph.marks[ply - 1] : null;
+      const score = entry ? evaluationText(entry) : '—';
+      const category = mark?.name || (ply > 0 ? 'Ожидает классификации' : 'Начальная позиция');
+      graph.tooltip.textContent = `${graphMoveLabel(record)}\nОценка движка: ${score}\n${category}`;
+      graph.tooltip.hidden = false;
+      const wrapperRect = graph.wrapper.getBoundingClientRect();
+      const localX = clientX === null ? 8 : clientX - wrapperRect.left;
+      const localY = clientY === null ? 8 : clientY - wrapperRect.top;
+      const maxLeft = Math.max(4, wrapperRect.width - 172);
+      graph.tooltip.style.left = `${Math.max(4, Math.min(maxLeft, localX + 10))}px`;
+      graph.tooltip.style.top = `${Math.max(4, Math.min(Math.max(4, wrapperRect.height - 62), localY - 8))}px`;
+    }
+
+    function renderAnalysisProgressReport(message) {
+      analysisReportMode = 'progress';
+      analysisReportMessage = message;
+      const graph = ensureAnalysisReportShell();
+      graph.details.replaceChildren();
+      const panel = document.createElement('div');
+      panel.className = 'analysis-progress-panel';
+      const status = document.createElement('div');
+      status.className = 'analysis-progress';
+      status.textContent = message;
+      const track = document.createElement('div');
+      track.className = 'analysis-progress-track';
+      track.setAttribute('role', 'progressbar');
+      track.setAttribute('aria-valuemin', '0');
+      track.setAttribute('aria-valuemax', '100');
+      track.setAttribute('aria-valuenow', '0');
+      const fill = document.createElement('div');
+      fill.className = 'analysis-progress-fill';
+      track.append(fill);
+      panel.append(status, track);
+      graph.details.append(panel);
+      graph.progressStatus = status;
+      graph.progressTrack = track;
+      graph.progressFill = fill;
+    }
+
+    function updateBatchProgress() {
+      const batch = batchAnalysis;
+      if (!batch) return;
+      const done = Math.min(batch.line.length, batch.processedMoves.size);
+      const total = batch.line.length;
+      const percent = total ? Math.round(done / total * 100) : 100;
+      const graph = evaluationGraph;
+      if (graph?.progressStatus?.isConnected) {
+        graph.progressStatus.textContent = `Анализ: ${done} / ${total} ходов`;
+        graph.progressFill.style.width = `${percent}%`;
+        graph.progressTrack.setAttribute('aria-valuenow', String(percent));
+      }
+      analysisReportMessage = `Анализ: ${done} / ${total} ходов`;
+      if (batch.pendingFens.size === 0 && done >= total) finishBatchAnalysis(batch);
+    }
+
+    function renderAccuracyDetails(summary, line = records, lineStartingFen = startingFen) {
+      const graph = ensureAnalysisReportShell();
+      const details = graph.details;
+      details.replaceChildren();
+      const lineMarks = lineClassifications.get(lineKey(line, lineStartingFen));
+      const classifiedCount = line.reduce((count, record, index) => count + (lineMarks?.has(index + 1) ? 1 : 0), 0);
+      if (classifiedCount < line.length) {
+        const partial = document.createElement('div');
+        partial.className = 'analysis-progress';
+        partial.textContent = `Текущая линия: классифицировано ${classifiedCount} / ${line.length}. Для полного отчёта запустите «Анализ».`;
+        details.append(partial);
+      }
+
+      const accuracy = document.createElement('div');
+      accuracy.className = 'accuracy-summary';
+      const whiteAccuracy = summary.byColor.w.accuracy.toFixed(1);
+      const blackAccuracy = summary.byColor.b.accuracy.toFixed(1);
+      accuracy.textContent = classifiedCount === 0 && line.length > 0
+        ? 'Accuracy % · ожидает классификации'
+        : `Accuracy %${classifiedCount < line.length ? ' · предварительно' : ''} · Белые ${whiteAccuracy}% · Чёрные ${blackAccuracy}%`;
+      details.append(accuracy);
+      const table = document.createElement('table');
+      table.className = 'accuracy-table';
+      const head = document.createElement('thead');
+      const headerRow = document.createElement('tr');
+      for (const label of ['Категория', 'Белые', 'Чёрные', 'Всего']) {
+        const th = document.createElement('th');
+        th.textContent = label;
+        headerRow.append(th);
+      }
+      head.append(headerRow);
+      table.append(head);
+
+      const body = document.createElement('tbody');
+      for (const [category, definition] of Object.entries(MOVE_CATEGORIES)) {
+        const counts = summary.counts[category];
+        const row = document.createElement('tr');
+        const name = document.createElement('td');
+        const badge = document.createElement('span');
+        badge.className = `move-mark mark-${definition.key} compact`;
+        badge.textContent = definition.badge;
+        name.append(badge, document.createTextNode(` ${definition.name}`));
+        row.append(name);
+        for (const value of [counts.w, counts.b, counts.total]) {
+          const cell = document.createElement('td');
+          cell.textContent = String(value);
+          row.append(cell);
+        }
+        body.append(row);
+      }
+      table.append(body);
+      details.append(table);
+    }
+
+    function renderAccuracyReport(summary, line = records, lineStartingFen = startingFen) {
+      analysisReportMode = 'summary';
+      analysisReportMessage = '';
+      ensureAnalysisReportShell();
+      updateEvaluationGraph(line, lineStartingFen);
+      renderAccuracyDetails(summary, line, lineStartingFen);
+    }
+
+    function refreshAnalysisReportForActiveLine() {
+      if (analysisReportMode === 'none') return;
+      if (!evaluationGraph || !evaluationGraph.wrapper.isConnected) {
+        if (analysisReportMode === 'progress') renderAnalysisProgressReport(analysisReportMessage);
+        else {
+          const marksByPly = lineClassifications.get(lineKey(records, startingFen));
+          renderAccuracyReport(summarizeAccuracy(records, records.map((record, index) => marksByPly?.get(index + 1) || null)));
+        }
+        return;
+      }
+      updateEvaluationGraph(records, startingFen);
+      if (analysisReportMode === 'summary') {
+        const marksByPly = lineClassifications.get(lineKey(records, startingFen));
+        const marks = records.map((record, index) => marksByPly?.get(index + 1) || null);
+        renderAccuracyDetails(summarizeAccuracy(records, marks), records);
+      }
+    }
+
+    function finishBatchAnalysis(batch) {
+      if (!batch || batchAnalysis !== batch || batch.finished) return;
+      batch.finished = true;
+      batchAnalysis = null;
+      $('analyseBtn').disabled = false;
+      const marksMap = lineClassifications.get(batch.lineKey);
+      const marks = batch.line.map((record, index) => marksMap?.get(index + 1) || null);
+      renderAccuracyReport(summarizeAccuracy(batch.line, marks), batch.line, batch.startingFen);
+    }
+
+    function failBatchAnalysis(message) {
+      if (!batchAnalysis) return;
+      renderAnalysisProgressReport(message);
+      batchAnalysis = null;
+      $('analyseBtn').disabled = false;
+    }
+
+    async function startBatchAnalysis() {
+      if (batchAnalysis || $('analyseBtn').disabled) return;
+      const line = records.map(record => ({ ...record }));
+      const startFen = startingFen;
+      const key = lineKey(line, startFen);
+      const batch = {
+        id: ++batchAnalysisId,
+        epoch: analysisEpoch,
+        line,
+        startingFen: startFen,
+        lineKey: key,
+        analysisFens: [],
+        pendingFens: new Set(),
+        processedMoves: new Set(),
+        failedFen: null,
+        finished: false,
+      };
+      batchAnalysis = batch;
+      renderAnalysisProgressReport(line.length ? `Анализ: 0 / ${line.length} ходов` : 'В партии пока нет ходов для классификации.');
+      $('analyseBtn').disabled = true;
+      if (!line.length) {
+        finishBatchAnalysis(batch);
+        return;
+      }
+
+      const allPositions = [startFen, ...line.map(record => record.fen)];
+      const fens = [...new Set(allPositions)];
+      batch.analysisFens = fens;
+      const batchQueue = [];
+      for (let index = 0; index < fens.length; index += 1) {
+        const fen = fens[index];
+        if (!getAnalysisEntry(fen).complete) {
+          batchQueue.push(fen);
+          batch.pendingFens.add(fen);
+        }
+        if (index && index % 96 === 0) await new Promise(resolve => setTimeout(resolve, 0));
+        if (batchAnalysis !== batch || batch.epoch !== analysisEpoch) return;
+      }
+
+      // Index the batch after its pending-position set is known, so a cache-hit
+      // classification cannot prematurely complete an empty pending set.
+      rebuildClassificationEdgeIndex();
+
+      // Existing complete positions may already unlock one or more classifications.
+      for (const job of allClassificationEdges) {
+        if (!processedClassificationEdges.has(job.id)) continue;
+        for (const path of job.paths) {
+          if (path.lineKey === batch.lineKey) batch.processedMoves.add(path.ply);
+        }
+      }
+      queueReadyClassificationEdges();
+      updateBatchProgress();
+
+      if (batchQueue.length) {
+        const batchFenSet = new Set(fens);
+        const remainingQueue = [];
+        for (const queuedFen of engineQueue) {
+          if (!batchFenSet.has(queuedFen)) remainingQueue.push(queuedFen);
+        }
+        engineQueue.splice(0, engineQueue.length, ...batchQueue, ...remainingQueue);
+        for (const fen of batchQueue) getAnalysisEntry(fen).status = 'queued';
+        if (!ensureEngineWorker()) return;
+        if (engineBusy && !stopRequested) {
+          stopRequested = true;
+          engineWorker.postMessage('stop');
+        } else {
+          pumpEngineQueue();
+        }
+      } else {
+        updateBatchProgress();
+      }
+    }
+
+    function handleEngineMessage(raw) {
+      const line = String(raw).trim();
+      if (line === 'uciok') {
+        engineReady = false;
+        engineMultiPVConfigured = false;
+        // Configure MultiPV before any position/go command. The worker's
+        // readyok confirms Stockfish has processed this setoption.
+        engineWorker.postMessage('setoption name MultiPV value 2');
+        engineWorker.postMessage('isready');
+        return;
+      }
+      if (line === 'readyok') {
+        engineMultiPVConfigured = true;
+        engineReady = true;
+        pumpEngineQueue();
+        return;
+      }
+
+      if (line.startsWith('info ') && currentSearchFen) {
+        const depthMatch = line.match(/\bdepth (\d+)/);
+        const multipvMatch = line.match(/\bmultipv (\d+)/);
+        const cpMatch = line.match(/\bscore cp (-?\d+)/);
+        const mateMatch = line.match(/\bscore mate (-?\d+)/);
+        const pvMatch = line.match(/\bpv\s+([a-h][1-8][a-h][1-8][qrbn]?)/);
+        const depth = depthMatch ? Number(depthMatch[1]) : 0;
+        // UCI omits the multipv token for a single-PV engine; with MultiPV=2,
+        // Stockfish emits an explicit "multipv 1" / "multipv 2" on scored lines.
+        const multipv = multipvMatch ? Number(multipvMatch[1]) : 1;
+
+        if (currentSearchEpoch === analysisEpoch && (multipv === 1 || multipv === 2) && depth > 0 && (cpMatch || mateMatch)) {
+          const entry = getAnalysisEntry(currentSearchFen);
+          const existing = entry.multiPV[multipv];
+          if (!existing || depth >= existing.depth) {
+            // Normalize every MultiPV cp/mate score to White POV before caching/classifying.
+            const turn = currentSearchFen.split(' ')[1];
+            const normalizedEvaluation = Wintr.normalizeUciEvaluation({
+              scoreCp: cpMatch ? Number(cpMatch[1]) : null,
+              mate: mateMatch ? Number(mateMatch[1]) : null,
+            }, turn);
+            const scoreCp = normalizedEvaluation.scoreCp;
+            const mate = normalizedEvaluation.mate;
+            const bestMove = pvMatch ? pvMatch[1] : existing?.bestMove || '';
+            const normalizedLine = { scoreCp, mate, depth, bestMove };
+            entry.multiPV[multipv] = normalizedLine;
+            // WintrChess requires MultiPV 1 and 2 from the same search depth.
+            const depthGroup = entry.multiPVByDepth.get(depth) || {};
+            depthGroup[multipv] = normalizedLine;
+            entry.multiPVByDepth.set(depth, depthGroup);
+            // Keep the cache bounded while retaining the latest completed pairs.
+            if (entry.multiPVByDepth.size > 6) {
+              const oldestDepth = Math.min(...entry.multiPVByDepth.keys());
+              entry.multiPVByDepth.delete(oldestDepth);
+            }
+            if (multipv === 1) {
+              entry.scoreCp = scoreCp;
+              entry.mate = mate;
+              entry.depth = depth;
+              entry.bestMove = bestMove;
+            }
+            entry.status = 'running';
+            // Intermediate UCI info is cache-only. DOM, graph and classification
+            // updates are intentionally deferred until the matching bestmove.
+          }
+        }
+        return;
+      }
+
+      if (line.startsWith('bestmove ')) {
+        const best = line.split(/\s+/)[1] || '';
+        const finishedFen = currentSearchFen;
+        const finishedEpoch = currentSearchEpoch;
+        const wasStopped = stopRequested;
+        if (finishedFen && finishedEpoch === analysisEpoch) {
+          const entry = getAnalysisEntry(finishedFen);
+          if (best && best !== '(none)' && best !== '0000') {
+            entry.bestMove = best;
+            if (entry.multiPV[1]) entry.multiPV[1].bestMove = best;
+            const latestGroup = entry.multiPVByDepth.get(entry.depth);
+            if (latestGroup?.[1]) latestGroup[1].bestMove = best;
+            entry.bestSan = sanForUci(finishedFen, best);
+          }
+          if (entry.scoreCp === null && entry.mate === null && !wasStopped) {
+            // Some terminal positions produce bestmove (none) without a normal
+            // score line. Encode checkmate/draws explicitly for the last ply.
+            try {
+              const terminalPosition = new Chess(finishedFen);
+              if (terminalPosition.isCheckmate()) {
+                entry.mate = terminalPosition.turn() === 'w' ? -1 : 1;
+              } else if (terminalPosition.isDraw()) {
+                entry.scoreCp = 0;
+              }
+            } catch (error) {
+              console.warn('Не удалось определить терминальную оценку:', error);
+            }
+          }
+          entry.complete = !wasStopped && (entry.scoreCp !== null || entry.mate !== null);
+          entry.status = entry.complete ? 'complete' : wasStopped ? 'partial' : 'error';
+          if (entry.complete && !entry.multiPV[1]) {
+            entry.multiPV[1] = { scoreCp: entry.scoreCp, mate: entry.mate, depth: entry.depth, bestMove: entry.bestMove };
+            const terminalGroup = entry.multiPVByDepth.get(entry.depth) || {};
+            terminalGroup[1] = entry.multiPV[1];
+            entry.multiPVByDepth.set(entry.depth, terminalGroup);
+          }
+        }
+
+        engineBusy = false;
+        stopRequested = false;
+        currentSearchFen = null;
+
+        if (finishedEpoch === analysisEpoch) {
+          if (finishedFen && getAnalysisEntry(finishedFen).complete) {
+            queueReadyClassificationEdges(finishedFen);
+            if (batchAnalysis?.pendingFens.has(finishedFen)) batchAnalysis.pendingFens.delete(finishedFen);
+          } else if (finishedFen && !wasStopped && batchAnalysis?.pendingFens.has(finishedFen)) {
+            batchAnalysis.failedFen = finishedFen;
+            failBatchAnalysis('Полный анализ не завершён: Stockfish не вернул оценку для одной из позиций.');
+          }
+          // One final UI update per completed search, never per info depth.
+          if (game.fen() === finishedFen) {
+            const completedEntry = analysisCache.get(finishedFen);
+            updateEvaluationBar();
+            updateAnalysisText(completedEntry);
+            updateBestMoveArrow();
+          }
+          if (evaluationGraph && !batchAnalysis) {
+            requestAnimationFrame(() => updateEvaluationGraph(records, startingFen));
+          }
+          updateBatchProgress();
+        }
+        pumpEngineQueue();
+      }
+    }
+
+    $('newGameBtn').addEventListener('click', newGame);
+    $('flipBtn').addEventListener('click', () => { flipped = !flipped; renderBoard(); updateEvaluationBar(); updateBestMoveArrow(); });
+    $('bestMoveToggle').addEventListener('change', updateBestMoveArrow);
+    $('firstBtn').addEventListener('click', () => setCursor(0));
+    $('prevBtn').addEventListener('click', () => setCursor(cursor - 1));
+    $('nextBtn').addEventListener('click', () => setCursor(cursor + 1));
+    $('lastBtn').addEventListener('click', () => setCursor(records.length));
+    $('undoBtn').addEventListener('click', undoLastMove);
+    $('copyPgnBtn').addEventListener('click', () => {
+      const out = new Chess(START_FEN);
+      out.load(startingFen);
+      for (const record of variationLines.getMainline()) out.move(recordToMove(record));
+      copyText(out.pgn({ maxWidth: 80 }));
+    });
+    $('importPgnBtn').addEventListener('click', openPgnImport);
+    $('closeImportBtn').addEventListener('click', closePgnImport);
+    $('cancelImportBtn').addEventListener('click', closePgnImport);
+    $('confirmImportBtn').addEventListener('click', importPgn);
+    $('analyseBtn').addEventListener('click', startBatchAnalysis);
+    $('importBackdrop').addEventListener('click', event => {
+      if (event.target === $('importBackdrop')) closePgnImport();
+    });
+    $('claimDrawBtn').addEventListener('click', () => {
+      if (game.isThreefoldRepetition()) claimedResult = 'Ничья заявлена — троекратное повторение позиции.';
+      else if (game.isDrawByFiftyMoves()) claimedResult = 'Ничья заявлена — правило 50 ходов.';
+      selected = null; render();
+    });
+    $('promotionCancel').addEventListener('click', closePromotion);
+    $('promotionBackdrop').addEventListener('click', event => { if (event.target === $('promotionBackdrop')) closePromotion(); });
+
+    window.addEventListener('keydown', event => {
+      if (event.key === 'Escape') {
+        if (!$('importBackdrop').hidden) closePgnImport();
+        closePromotion(); selected = null; renderBoard();
+        return;
+      }
+      if (event.target instanceof HTMLInputElement || event.target instanceof HTMLTextAreaElement) return;
+      if (event.key === 'ArrowLeft') { event.preventDefault(); setCursor(cursor - 1); }
+      if (event.key === 'ArrowRight') { event.preventDefault(); setCursor(cursor + 1); }
+    });
+
+    render();
+  </script>
+</body>
+</html>
