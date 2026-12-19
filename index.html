@@ -9,7 +9,7 @@
   <meta name="license" content="GPL-3.0">
   <title>Desert Chess</title>
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='15' fill='%23e77d32'/%3E%3Cpath d='M17 48h31v-5H17zm4-7h24l-4-8 4-8-8-13-13 6 5 10-8 13zm11-22a3 3 0 1 0 0-6 3 3 0 0 0 0 6z' fill='%23140c07'/%3E%3C/svg%3E">
-  <link rel="stylesheet" href="./styles.css?v=20261219-marker-layer-fix">
+  <link rel="stylesheet" href="./styles.css?v=20261220-colorsquares-audio">
 
 </head>
 <body>
@@ -101,6 +101,7 @@
           <div class="notation-tools">
             <button class="button button-quiet" id="undoBtn" type="button" disabled>Отменить ход</button>
             <button class="button button-quiet pgn-export-button" id="copyPgnBtn" type="button" disabled title="Скопировать PGN">PGN</button>
+            <button class="button button-quiet pgn-export-button" id="copyFenBtn" type="button" title="Скопировать FEN текущей позиции" aria-label="Скопировать FEN текущей позиции">FEN</button>
             <button class="button button-quiet pgn-import-button" id="importPgnBtn" type="button" title="Импортировать PGN" aria-label="Импортировать PGN">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M12 15V3m0 0L7.5 7.5M12 3l4.5 4.5M4 14v5a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-5" stroke-linecap="round" stroke-linejoin="round"/></svg>
             </button>
@@ -108,7 +109,84 @@
           </div>
           <div class="engine-result" id="engineResult" aria-live="polite"></div>
           <div class="analysis-report" id="analysisReport" aria-live="polite"></div>
-          <button class="button button-quiet" id="claimDrawBtn" type="button" hidden style="width:100%;margin-top:9px">Заявить ничью</button>
+          <button class="button button-primary edit-position-button" id="editPositionBtn" type="button" style="width:100%;margin-top:9px">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M4 20h4l11-11a2.1 2.1 0 0 0-4-4L4 16v4Z" stroke-linecap="round" stroke-linejoin="round"/><path d="m13.5 6.5 4 4" stroke-linecap="round"/></svg>
+            Редактировать позицию
+          </button>
+
+          <section class="position-editor-overlay" id="positionEditorOverlay" role="dialog" aria-modal="true" aria-labelledby="positionEditorTitle" hidden>
+            <div class="position-editor-header">
+              <div class="position-editor-heading">
+                <div class="position-editor-title" id="positionEditorTitle">Редактировать позицию</div>
+                <div class="position-editor-subtitle">Перетаскивайте фигуры на доску или выберите фигуру и коснитесь клетки. Чтобы убрать фигуру, перетащите её за пределы доски.</div>
+              </div>
+              <button class="editor-close-button" id="positionEditorCloseBtn" type="button" data-editor-action="cancel" aria-label="Закрыть редактор">×</button>
+            </div>
+
+            <div class="position-editor-palette" aria-label="Фигуры для добавления на доску">
+              <div class="editor-palette-row" aria-label="Белые фигуры">
+                <span class="editor-palette-color">Белые</span>
+                <div class="editor-palette-pieces">
+                  <button class="editor-palette-piece" type="button" data-piece="wp" aria-label="Белая пешка" aria-pressed="false"><img src="./assets/pieces/desert/wp.svg" alt="" draggable="false"></button>
+                  <button class="editor-palette-piece" type="button" data-piece="wn" aria-label="Белый конь" aria-pressed="false"><img src="./assets/pieces/desert/wn.svg" alt="" draggable="false"></button>
+                  <button class="editor-palette-piece" type="button" data-piece="wb" aria-label="Белый слон" aria-pressed="false"><img src="./assets/pieces/desert/wb.svg" alt="" draggable="false"></button>
+                  <button class="editor-palette-piece" type="button" data-piece="wr" aria-label="Белая ладья" aria-pressed="false"><img src="./assets/pieces/desert/wr.svg" alt="" draggable="false"></button>
+                  <button class="editor-palette-piece" type="button" data-piece="wq" aria-label="Белый ферзь" aria-pressed="false"><img src="./assets/pieces/desert/wq.svg" alt="" draggable="false"></button>
+                  <button class="editor-palette-piece" type="button" data-piece="wk" aria-label="Белый король" aria-pressed="false"><img src="./assets/pieces/desert/wk.svg" alt="" draggable="false"></button>
+                </div>
+              </div>
+              <div class="editor-palette-row" aria-label="Чёрные фигуры">
+                <span class="editor-palette-color">Чёрные</span>
+                <div class="editor-palette-pieces">
+                  <button class="editor-palette-piece" type="button" data-piece="bp" aria-label="Чёрная пешка" aria-pressed="false"><img src="./assets/pieces/desert/bp.svg" alt="" draggable="false"></button>
+                  <button class="editor-palette-piece" type="button" data-piece="bn" aria-label="Чёрный конь" aria-pressed="false"><img src="./assets/pieces/desert/bn.svg" alt="" draggable="false"></button>
+                  <button class="editor-palette-piece" type="button" data-piece="bb" aria-label="Чёрный слон" aria-pressed="false"><img src="./assets/pieces/desert/bb.svg" alt="" draggable="false"></button>
+                  <button class="editor-palette-piece" type="button" data-piece="br" aria-label="Чёрная ладья" aria-pressed="false"><img src="./assets/pieces/desert/br.svg" alt="" draggable="false"></button>
+                  <button class="editor-palette-piece" type="button" data-piece="bq" aria-label="Чёрный ферзь" aria-pressed="false"><img src="./assets/pieces/desert/bq.svg" alt="" draggable="false"></button>
+                  <button class="editor-palette-piece" type="button" data-piece="bk" aria-label="Чёрный король" aria-pressed="false"><img src="./assets/pieces/desert/bk.svg" alt="" draggable="false"></button>
+                </div>
+              </div>
+            </div>
+
+            <div class="position-editor-turn-row">
+              <button class="button editor-turn-button" id="positionEditorTurnBtn" type="button" data-editor-action="turn">Ход белых</button>
+              <button class="button editor-icon-button" id="positionEditorResetBtn" type="button" data-editor-action="reset" title="Вернуть стандартную начальную позицию" aria-label="Вернуть стандартную начальную позицию">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M20 11a8 8 0 1 0 2 5M20 4v7h-7" stroke-linecap="round" stroke-linejoin="round"/></svg>
+              </button>
+              <button class="button editor-icon-button" id="positionEditorClearBtn" type="button" data-editor-action="clear" title="Убрать все фигуры с доски" aria-label="Убрать все фигуры с доски">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 7h16M9 7V4h6v3m3 0-1 13H7L6 7m3 3v7m6-7v7" stroke-linecap="round" stroke-linejoin="round"/></svg>
+              </button>
+            </div>
+
+            <div class="position-editor-castling">
+              <label class="editor-castling-column" for="positionEditorWhiteCastling">
+                <span>Белые</span>
+                <span class="editor-castling-check"><input id="positionEditorWhiteCastling" type="checkbox" title="Право доступно при короле и ладье на исходных полях"><span>Право рокировки</span></span>
+              </label>
+              <label class="editor-castling-column" for="positionEditorBlackCastling">
+                <span>Чёрные</span>
+                <span class="editor-castling-check"><input id="positionEditorBlackCastling" type="checkbox" title="Право доступно при короле и ладье на исходных полях"><span>Право рокировки</span></span>
+              </label>
+            </div>
+
+            <div class="position-editor-fen">
+              <label for="positionEditorFenInput">FEN позиции</label>
+              <div class="position-editor-fen-row">
+                <input class="position-editor-fen-input" id="positionEditorFenInput" type="text" spellcheck="false" autocomplete="off" autocapitalize="off" placeholder="Вставьте FEN позиции…" aria-label="Строка FEN шахматной позиции">
+                <button class="button button-quiet position-editor-fen-load" type="button" data-editor-action="load-fen">Загрузить</button>
+              </div>
+            </div>
+
+            <div class="position-editor-history">
+              <button class="button button-quiet" type="button" id="positionEditorUndoBtn" data-editor-action="undo" disabled>↶ Отменить действие</button>
+              <button class="button button-quiet" type="button" id="positionEditorRedoBtn" data-editor-action="redo" disabled>↷ Повторить</button>
+            </div>
+            <div class="position-editor-error" id="positionEditorError" role="alert" aria-live="polite"></div>
+            <div class="position-editor-footer">
+              <button class="button button-quiet" type="button" id="positionEditorCancelBtn" data-editor-action="cancel">Отменить</button>
+              <button class="button button-primary" type="button" id="positionEditorApplyBtn" data-editor-action="apply">Вставить</button>
+            </div>
+          </section>
         </div>
       </aside>
     </div>
@@ -146,6 +224,9 @@
     import { Chess } from './chess.js';
     import { VariationLines } from './variationlines.js';
     import { animatePieceMovement } from './animations.js';
+    import { updateLastMoveSquares } from './colorsquares.js?v=20261220-classified-squares';
+    import { playMoveSound } from './sounds.js?v=20261220-move-sounds';
+    import { PositionEditor } from './position-editor.js?v=20261220-fen-input';
 
     const Wintr = window.WintrChess.create({ Chess });
     const { MOVE_CATEGORIES, classifyMove, summarizeAccuracy, evaluationToWinPercent } = Wintr;
@@ -162,7 +243,6 @@
     let flipped = false;
     let selected = null;
     let pendingPromotion = null;
-    let claimedResult = '';
     let toastTimer = null;
     const lineClassifications = new Map();
     let batchAnalysis = null;
@@ -170,6 +250,8 @@
     let analysisReportMode = 'none';
     let analysisReportMessage = '';
     let evaluationGraph = null;
+    let positionEditor = null;
+    let editorControlSnapshot = null;
 
     // Incremental DOM/classification indexes: no full move-list rebuild per engine message.
     const moveNodeIndex = new Map();
@@ -463,21 +545,16 @@
     }
 
     function gameState() {
-      if (claimedResult) return { done: true, text: claimedResult, claim: false };
       const turn = game.turn() === 'w' ? 'белых' : 'чёрных';
-      if (game.isCheckmate()) return { done: true, text: `Мат. Победа ${game.turn() === 'w' ? 'чёрных' : 'белых'}.`, claim: false };
-      if (game.isStalemate()) return { done: true, text: 'Ничья — пат.', claim: false };
-      if (game.isInsufficientMaterial()) return { done: true, text: 'Ничья — недостаточно материала для мата.', claim: false };
+      if (game.isCheckmate()) return { done: true, text: `Мат. Победа ${game.turn() === 'w' ? 'чёрных' : 'белых'}.` };
+      if (game.isStalemate()) return { done: true, text: 'Ничья — пат.' };
+      if (game.isInsufficientMaterial()) return { done: true, text: 'Ничья — недостаточно материала для мата.' };
       const halfMoves = Number(game.fen().split(' ')[4] || 0);
-      if (halfMoves >= 150) return { done: true, text: 'Ничья — правило 75 ходов.', claim: false };
-      if (repetitionCount() >= 5) return { done: true, text: 'Ничья — пятикратное повторение позиции.', claim: false };
-      const claim = game.isThreefoldRepetition() || game.isDrawByFiftyMoves();
-      const reason = game.isThreefoldRepetition() ? 'Можно заявить ничью из-за троекратного повторения.' :
-        game.isDrawByFiftyMoves() ? 'Можно заявить ничью по правилу 50 ходов.' : '';
+      if (halfMoves >= 150) return { done: true, text: 'Ничья — правило 75 ходов.' };
+      if (repetitionCount() >= 5) return { done: true, text: 'Ничья — пятикратное повторение позиции.' };
       return {
         done: false,
-        text: `Ход ${turn}${game.isCheck() ? ' · шах' : ''}${reason ? ` · ${reason}` : ''}`,
-        claim,
+        text: `Ход ${turn}${game.isCheck() ? ' · шах' : ''}`,
       };
     }
 
@@ -549,6 +626,10 @@
 
     function renderBoard(movements = null) {
       const boardEl = $('board');
+      if (positionEditor?.isOpen()) {
+        positionEditor.renderBoard();
+        return;
+      }
       const drawBoard = () => {
         boardEl.replaceChildren();
         const boardData = game.board();
@@ -571,7 +652,6 @@
             cell.setAttribute('role', 'gridcell');
             cell.dataset.square = square;
             cell.setAttribute('aria-label', `${square}${piece ? `, ${piece.color === 'w' ? 'белая' : 'чёрная'} ${piece.type}` : ''}`);
-            if (previous && (square === previous.from || square === previous.to)) cell.classList.add('last');
             if (selected === square) cell.classList.add('selected');
             if (checkKing === square) cell.classList.add('in-check');
 
@@ -609,6 +689,7 @@
             boardEl.append(cell);
           }
         }
+        updateLastMoveSquares(boardEl, previous, previousMark);
         updateBestMoveArrow();
       };
 
@@ -633,10 +714,14 @@
     function updateBoardClassificationBadge(markOverride = undefined) {
       const boardEl = $('board');
       boardEl.querySelector('.board-move-mark')?.remove();
-      if (cursor <= 0) return;
+      if (cursor <= 0) {
+        updateLastMoveSquares(boardEl, null, null);
+        return;
+      }
 
       const previous = records[cursor - 1];
       const mark = markOverride === undefined ? getLineMark(records, cursor) : markOverride;
+      updateLastMoveSquares(boardEl, previous, mark);
       if (!previous || !mark) return;
 
       const targetCell = boardEl.querySelector(`[data-square="${previous.to}"]`);
@@ -843,8 +928,6 @@
       $('prevBtn').disabled = cursor === 0;
       $('nextBtn').disabled = cursor >= records.length;
       $('lastBtn').disabled = cursor >= records.length;
-      $('claimDrawBtn').hidden = !status.claim || status.done;
-      $('claimDrawBtn').textContent = game.isThreefoldRepetition() ? 'Заявить ничью · повторение' : 'Заявить ничью · 50 ходов';
     }
 
     function render(movements = null) {
@@ -864,9 +947,21 @@
       // Capture movement from the line currently on screen before setCursor()
       // can switch back from a branch to its parent line at the branch anchor.
       const movements = getCursorTransitionMovements(previousCursor, target, previousLine);
+      if (target === previousCursor + 1) {
+        const record = previousLine[previousCursor];
+        const beforeFen = positionFenAt(previousLine, previousCursor, startingFen);
+        if (record && beforeFen && positionKey(beforeFen) === positionKey(game.fen())) {
+          try {
+            const replay = new Chess(beforeFen);
+            const replayedMove = replay.move(recordToMove(record));
+            if (replayedMove) playMoveSound(replayedMove, replay.isCheck());
+          } catch {
+            // Sound playback is best-effort; cursor navigation remains authoritative.
+          }
+        }
+      }
       records = variationLines.setCursor(target);
       cursor = Math.max(0, Math.min(records.length, target));
-      claimedResult = '';
       selected = null;
       closePromotion();
       rebuildGame();
@@ -938,6 +1033,7 @@
         return;
       }
       if (!made) return;
+      playMoveSound(made, game.isCheck());
       const movements = [{ from: made.from, to: made.to }];
       if (made.flags.includes('k')) movements.push({ from: `h${made.from[1]}`, to: `f${made.from[1]}` });
       else if (made.flags.includes('q')) movements.push({ from: `a${made.from[1]}`, to: `d${made.from[1]}` });
@@ -950,7 +1046,6 @@
       records = variationLines.getActiveLine();
       cursor += 1;
       selected = null;
-      claimedResult = '';
       closePromotion();
       render(movements);
     }
@@ -1004,14 +1099,65 @@
       $('promotionBackdrop').hidden = true;
     }
 
+    function setEditorControlsDisabled(disabled) {
+      const ids = [
+        'newGameBtn', 'bestMoveToggle', 'firstBtn', 'prevBtn',
+        'nextBtn', 'lastBtn', 'undoBtn', 'copyPgnBtn', 'copyFenBtn', 'importPgnBtn', 'analyseBtn',
+      ];
+      if (disabled) {
+        if (editorControlSnapshot) return;
+        editorControlSnapshot = new Map(ids.map(id => [id, $(id).disabled]));
+        ids.forEach(id => { $(id).disabled = true; });
+        return;
+      }
+      if (!editorControlSnapshot) return;
+      for (const [id, wasDisabled] of editorControlSnapshot) $(id).disabled = wasDisabled;
+      editorControlSnapshot = null;
+    }
+
+    function openPositionEditor() {
+      if (positionEditor?.isOpen()) return;
+      setEditorControlsDisabled(true);
+      positionEditor = new PositionEditor(Chess, {
+        fen: game.fen(),
+        boardEl: $('board'),
+        overlayEl: $('positionEditorOverlay'),
+        getFlipped: () => flipped,
+        onApply: (fen) => {
+          try {
+            const nextGame = new Chess(fen, { skipValidation: true });
+            startingFen = nextGame.fen();
+            variationLines.reset(startingFen, []);
+            records = variationLines.getActiveLine();
+            cursor = 0;
+            selected = null;
+                  closePromotion();
+            game = nextGame;
+            resetAnalysisCache();
+            return true;
+          } catch (error) {
+            positionEditor?.setError(error instanceof Error ? error.message : 'Не удалось применить позицию.');
+            return false;
+          }
+        },
+        onClose: () => {
+          positionEditor = null;
+          setEditorControlsDisabled(false);
+          render();
+          $('analyseBtn').disabled = Boolean(batchAnalysis);
+        },
+      });
+      positionEditor.open();
+    }
+
     function newGame() {
+      if (positionEditor?.isOpen()) return;
       if (variationLines.hasContent() && !window.confirm('Начать новую партию? Текущая запись ходов и вариации будут очищены.')) return;
       startingFen = START_FEN;
       variationLines.reset(startingFen, []);
       records = variationLines.getActiveLine();
       cursor = 0;
       selected = null;
-      claimedResult = '';
       closePromotion();
       game = new Chess(START_FEN);
       resetAnalysisCache();
@@ -1023,17 +1169,17 @@
       setCursor(cursor - 1);
     }
 
-    function copyText(text) {
+    function copyText(text, successMessage = 'PGN скопирован') {
       if (navigator.clipboard && window.isSecureContext) {
-        navigator.clipboard.writeText(text).then(() => showToast('PGN скопирован')).catch(() => fallbackCopy(text));
-      } else fallbackCopy(text);
+        navigator.clipboard.writeText(text).then(() => showToast(successMessage)).catch(() => fallbackCopy(text, successMessage));
+      } else fallbackCopy(text, successMessage);
     }
 
-    function fallbackCopy(text) {
+    function fallbackCopy(text, successMessage = 'PGN скопирован') {
       const area = document.createElement('textarea');
       area.value = text; area.style.position = 'fixed'; area.style.opacity = '0';
       document.body.append(area); area.select();
-      try { document.execCommand('copy'); showToast('PGN скопирован'); }
+      try { document.execCommand('copy'); showToast(successMessage); }
       catch { showToast('Не удалось скопировать текст'); }
       area.remove();
     }
@@ -1082,8 +1228,7 @@
         records = variationLines.getActiveLine();
         cursor = 0;
         selected = null;
-        claimedResult = '';
-        closePromotion();
+          closePromotion();
         game = new Chess(startingFen);
         resetAnalysisCache({ preserveReport: true });
         render();
@@ -2081,6 +2226,7 @@
       for (const record of variationLines.getMainline()) out.move(recordToMove(record));
       copyText(out.pgn({ maxWidth: 80 }));
     });
+    $('copyFenBtn').addEventListener('click', () => copyText(game.fen(), 'FEN скопирован'));
     $('importPgnBtn').addEventListener('click', openPgnImport);
     $('closeImportBtn').addEventListener('click', closePgnImport);
     $('cancelImportBtn').addEventListener('click', closePgnImport);
@@ -2089,15 +2235,17 @@
     $('importBackdrop').addEventListener('click', event => {
       if (event.target === $('importBackdrop')) closePgnImport();
     });
-    $('claimDrawBtn').addEventListener('click', () => {
-      if (game.isThreefoldRepetition()) claimedResult = 'Ничья заявлена — троекратное повторение позиции.';
-      else if (game.isDrawByFiftyMoves()) claimedResult = 'Ничья заявлена — правило 50 ходов.';
-      selected = null; render();
-    });
+    $('editPositionBtn').addEventListener('click', openPositionEditor);
     $('promotionCancel').addEventListener('click', closePromotion);
     $('promotionBackdrop').addEventListener('click', event => { if (event.target === $('promotionBackdrop')) closePromotion(); });
 
     window.addEventListener('keydown', event => {
+      if (positionEditor?.isOpen()) {
+        if (positionEditor.handleKeyDown(event)) return;
+        // Keep the main game's arrow-key navigation inactive while editing.
+        if (event.key.startsWith('Arrow')) event.preventDefault();
+        return;
+      }
       if (event.key === 'Escape') {
         if (!$('importBackdrop').hidden) closePgnImport();
         closePromotion(); selected = null; renderBoard();
