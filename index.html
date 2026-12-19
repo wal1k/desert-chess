@@ -788,7 +788,19 @@
       }
 
       const active = list.querySelector('.move-cell.active, .variation-move.active');
-      if (active) active.scrollIntoView({ block: 'nearest' });
+      if (active) {
+        // Keep navigation inside the moves panel so page position stays unchanged on mobile.
+        const listRect = list.getBoundingClientRect();
+        const activeRect = active.getBoundingClientRect();
+        const visibleTop = listRect.top + list.clientTop;
+        const visibleBottom = visibleTop + list.clientHeight;
+
+        if (activeRect.top < visibleTop) {
+          list.scrollTop -= visibleTop - activeRect.top;
+        } else if (activeRect.bottom > visibleBottom) {
+          list.scrollTop += activeRect.bottom - visibleBottom;
+        }
+      }
     }
 
     function ensureOpeningHistoryIndex() {
