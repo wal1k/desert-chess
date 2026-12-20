@@ -133,7 +133,9 @@ exports.pieceValues = {
 "src/index.ts": function(module, exports, require) {
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.getOpeningName = exports.getGameAnalysis = exports.classify = exports.considerBrilliantClassification = exports.considerCriticalClassification = exports.pointLossClassify = exports.getGameAccuracy = exports.getMoveAccuracy = exports.getExpectedPointsLoss = exports.getExpectedPoints = exports.flipPieceColour = exports.adaptPieceColour = exports.PieceColour = exports.classifNags = exports.classifValues = exports.Classification = void 0;
+exports.getOpeningName = exports.getGameAnalysis = exports.classify = exports.considerBrilliantClassification = exports.considerCriticalClassification = exports.pointLossClassify = exports.getGameAccuracy = exports.getMoveAccuracy = exports.getExpectedPointsLoss = exports.getExpectedPoints = exports.flipPieceColour = exports.adaptPieceColour = exports.PieceColour = exports.classifNags = exports.classifValues = exports.Classification = exports.isPieceSafe = void 0;
+var pieceSafety_js_1 = require("./lib/reporter/utils/pieceSafety.js");
+Object.defineProperty(exports, "isPieceSafe", { enumerable: true, get: function () { return pieceSafety_js_1.isPieceSafe; } });
 var Classification_js_1 = require("./constants/Classification.js");
 Object.defineProperty(exports, "Classification", { enumerable: true, get: function () { return Classification_js_1.Classification; } });
 Object.defineProperty(exports, "classifValues", { enumerable: true, get: function () { return Classification_js_1.classifValues; } });
@@ -4685,13 +4687,13 @@ function getNodeChain(rootNode, expand = false) {
         };
       }
 
-      // If MultiPV 2 is absent, do not reject Tricky solely for missing data.
-      // A single legal reply is still conclusive; otherwise the reply test is unknown.
+      // Count legal replies for diagnostics only: one legal move is forced,
+      // not evidence that the opponent has a choice they can get wrong.
       try {
         const legalReplyCount = new chessModule.Chess(afterFen).moves().length;
         return {
           opponentEpDrop: null,
-          hasUniqueReply: legalReplyCount === 1 ? true : null,
+          hasUniqueReply: legalReplyCount === 1 ? false : null,
           multiPV2Available: false,
           legalReplyCount,
           source: legalReplyCount === 1 ? 'single-legal-reply' : 'multipv2-unavailable'
@@ -4781,6 +4783,29 @@ function getNodeChain(rootNode, expand = false) {
         reason
       });
 
+      const afterBoard = new chessModule.Chess(afterFen);
+
+      // Checks are forcing moves, not Tricky traps: the opponent must answer check.
+      if (afterBoard.isCheck()) {
+        return makeDetails(false, 'excluded-checking-move');
+      }
+
+      // A best reply that simply wins an undefended piece is a material blunder,
+      // not a tactical trap. Check the captured piece on the pre-reply board.
+      if (bestReplyFacts?.captured && !core.isPieceSafe(afterBoard, {
+        color: colourToFenSide(moveColour),
+        square: bestReplyFacts.to,
+        type: bestReplyFacts.captured
+      })) {
+        return makeDetails(false, 'excluded-blundered-hanging-piece');
+      }
+
+      // Without a second engine line there is no reliable way to establish a
+      // tactical reply trap. Legal-reply counts remain diagnostic only.
+      if (!replyInfo.multiPV2Available) {
+        return makeDetails(false, 'multipv2-unavailable');
+      }
+
       // Absolute hard exclusions. Return immediately so no later EP, best-move,
       // retreat, or MultiPV branch can reclassify these ordinary captures.
       if (isSimpleEqualOrWinningCapture) {
@@ -4796,15 +4821,11 @@ function getNodeChain(rootNode, expand = false) {
       else if (!Number.isFinite(expectedPointsLoss)) reason = 'expected-points-unavailable';
       // Zero EP loss is valid: a non-best move may still create a tactical trap.
       else if (expectedPointsLoss < 0 || expectedPointsLoss > 0.10) reason = 'outside-ep-loss-range';
-      else if (simpleSafeRetreat && replyInfo.multiPV2Available && !replyInfo.hasUniqueReply) reason = 'excluded-safe-retreat-with-many-good-replies';
+      else if (simpleSafeRetreat) reason = 'excluded-safe-retreat';
       else if (replyInfo.multiPV2Available && !replyInfo.hasUniqueReply) reason = 'opponent-has-more-than-one-good-reply';
       else {
         isTricky = true;
-        reason = replyInfo.multiPV2Available
-          ? 'unique-opponent-reply'
-          : replyInfo.hasUniqueReply
-            ? 'single-legal-opponent-reply'
-            : 'multipv2-unavailable-allowed';
+        reason = 'unique-opponent-reply';
       }
 
       return makeDetails(isTricky, reason);
@@ -4842,10 +4863,10 @@ function getNodeChain(rootNode, expand = false) {
         return null;
       }
       if (!wintrCategory) return null;
-      // Book, Brilliant and Great retain their higher-priority meanings. For all
-      // ordinary labels, Tricky takes precedence over Best, Excellent and Good.
+      // Tricky may replace only ordinary non-error move labels.
+      // Inaccuracy, Mistake, Blunder, Theory, Brilliant and Critical are preserved.
       const useTricky = !!trickyDetails?.isTricky
-        && !['theory', 'brilliant', 'critical'].includes(wintrCategory);
+        && ['best', 'excellent', 'okay'].includes(wintrCategory);
       let trickyDebugComment = '';
       if (trickyDetails
         && trickyDetails.bestMoveUci !== playedUci

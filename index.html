@@ -7,6 +7,7 @@
   <meta name="description" content="Desert Chess — шахматы в браузере.">
   <meta name="author" content="wal1k">
   <meta name="license" content="GPL-3.0">
+  <script src="coi-serviceworker.min.js"></script>
   <title>Desert Chess</title>
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='15' fill='%23e77d32'/%3E%3Cpath d='M17 48h31v-5H17zm4-7h24l-4-8 4-8-8-13-13 6 5 10-8 13zm11-22a3 3 0 1 0 0-6 3 3 0 0 0 0 6z' fill='%23140c07'/%3E%3C/svg%3E">
   <link rel="stylesheet" href="./styles.css?v=20261220-colorsquares-audio">
@@ -1242,17 +1243,40 @@
 
     // Stockfish 19 analyzes positions in a single worker with MultiPV 2.
     // The FEN cache is shared by live analysis and the full-line batch analysis.
+    // The threaded build is used only when Cross-Origin Isolation is available.
+    let engineSupportsMultiThread = false;
     let engineWorker = null;
     let engineReady = false;
     let engineMultiPVConfigured = false;
     let engineBusy = false;
     let stopRequested = false;
+    let engineStopReason = null;
+    let engineSearchTimeoutId = null;
     let currentSearchFen = null;
     let currentSearchEpoch = 0;
     let analysisEpoch = 0;
     const analysisCache = new Map();
     const engineQueue = [];
     const ANALYSIS_DEPTH = 16;
+    const ANALYSIS_TIMEOUT_MS = 1500;
+
+    function clearEngineSearchTimeout() {
+      if (engineSearchTimeoutId !== null) {
+        clearTimeout(engineSearchTimeoutId);
+        engineSearchTimeoutId = null;
+      }
+    }
+
+    function requestEngineStop(reason = 'superseded') {
+      if (!engineWorker || !engineBusy || stopRequested) return false;
+      stopRequested = true;
+      engineStopReason = reason;
+      clearEngineSearchTimeout();
+      // Do not send a new position/go pair here. The queue is resumed only
+      // after Stockfish answers this stop with bestmove.
+      engineWorker.postMessage('stop');
+      return true;
+    }
 
     function getAnalysisEntry(fen) {
       let entry = analysisCache.get(fen);
@@ -1356,8 +1380,7 @@
         renderAnalysisProgressReport('Новая партия загружена · запустите анализ для построения оценки.');
       }
       if (engineWorker && engineBusy && !stopRequested) {
-        stopRequested = true;
-        engineWorker.postMessage('stop');
+        requestEngineStop('reset');
       }
       updateEvaluationBar();
       $('engineResult').textContent = '';
@@ -1373,8 +1396,10 @@
     }
 
     function handleEngineFailure(failedFen = null) {
+      clearEngineSearchTimeout();
       engineBusy = false;
       stopRequested = false;
+      engineStopReason = null;
       engineReady = false;
       engineMultiPVConfigured = false;
       engineWorker = null;
@@ -1397,7 +1422,13 @@
       if (engineWorker) return true;
       try {
         engineMultiPVConfigured = false;
-        engineWorker = new Worker('./stockfish-19-lite-single.js');
+        const supportsMultiThread = window.crossOriginIsolated
+          && typeof SharedArrayBuffer !== 'undefined';
+        engineSupportsMultiThread = supportsMultiThread;
+        const engineScript = supportsMultiThread
+          ? './stockfish-19-lite.js'
+          : './stockfish-19-lite-single.js';
+        engineWorker = new Worker(engineScript);
         engineWorker.onmessage = event => handleEngineMessage(event.data);
         engineWorker.onerror = () => handleEngineFailure(currentSearchFen);
         engineWorker.postMessage('uci');
@@ -1413,8 +1444,10 @@
       if (!engineWorker || !engineReady || !engineMultiPVConfigured || engineBusy) return;
       const entry = getAnalysisEntry(fen);
       if (entry.complete) return;
+      clearEngineSearchTimeout();
       engineBusy = true;
       stopRequested = false;
+      engineStopReason = null;
       currentSearchFen = fen;
       currentSearchEpoch = analysisEpoch;
       // A restarted search (after navigation or a batch-priority stop) must
@@ -1432,6 +1465,12 @@
       if (game.fen() === fen) updateAnalysisText(entry);
       engineWorker.postMessage(`position fen ${fen}`);
       engineWorker.postMessage(`go depth ${ANALYSIS_DEPTH}`);
+
+      const searchEpoch = currentSearchEpoch;
+      engineSearchTimeoutId = setTimeout(() => {
+        if (!engineBusy || currentSearchFen !== fen || currentSearchEpoch !== searchEpoch || stopRequested) return;
+        requestEngineStop('timeout');
+      }, ANALYSIS_TIMEOUT_MS);
     }
 
     function pumpEngineQueue() {
@@ -1470,9 +1509,8 @@
         engineQueue.splice(0, engineQueue.length, ...priorityQueue);
         for (const fen of priorityQueue) getAnalysisEntry(fen).status = 'queued';
         ensureEngineWorker();
-        if (engineBusy && !targetSet.has(currentSearchFen) && !stopRequested) {
-          stopRequested = true;
-          engineWorker.postMessage('stop');
+        if (engineBusy && !targetSet.has(currentSearchFen)) {
+          requestEngineStop('superseded');
         } else {
           pumpEngineQueue();
         }
@@ -2068,9 +2106,8 @@
         engineQueue.splice(0, engineQueue.length, ...batchQueue, ...remainingQueue);
         for (const fen of batchQueue) getAnalysisEntry(fen).status = 'queued';
         if (!ensureEngineWorker()) return;
-        if (engineBusy && !stopRequested) {
-          stopRequested = true;
-          engineWorker.postMessage('stop');
+        if (engineBusy) {
+          requestEngineStop('batch-priority');
         } else {
           pumpEngineQueue();
         }
@@ -2084,8 +2121,22 @@
       if (line === 'uciok') {
         engineReady = false;
         engineMultiPVConfigured = false;
-        // Configure MultiPV before any position/go command. The worker's
-        // readyok confirms Stockfish has processed this setoption.
+
+        // Configure the threaded build before isready. The readyok response
+        // confirms Stockfish has applied all options before analysis begins.
+        if (engineSupportsMultiThread) {
+          const hardwareConcurrency = navigator.hardwareConcurrency || 4;
+          const isMobileDevice = navigator.userAgentData?.mobile
+            ?? /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent || '');
+          const threads = isMobileDevice
+            ? (hardwareConcurrency >= 8 ? 3 : 2)
+            : Math.min(8, Math.max(2, Math.floor(hardwareConcurrency / 2)));
+
+          engineWorker.postMessage(`setoption name Threads value ${threads}`);
+        }
+
+        // Apply the same memory and MultiPV settings in both engine builds.
+        engineWorker.postMessage('setoption name Hash value 32');
         engineWorker.postMessage('setoption name MultiPV value 2');
         engineWorker.postMessage('isready');
         return;
@@ -2147,10 +2198,12 @@
       }
 
       if (line.startsWith('bestmove ')) {
+        clearEngineSearchTimeout();
         const best = line.split(/\s+/)[1] || '';
         const finishedFen = currentSearchFen;
         const finishedEpoch = currentSearchEpoch;
         const wasStopped = stopRequested;
+        const wasTimedOut = engineStopReason === 'timeout';
         if (finishedFen && finishedEpoch === analysisEpoch) {
           const entry = getAnalysisEntry(finishedFen);
           if (best && best !== '(none)' && best !== '0000') {
@@ -2160,7 +2213,7 @@
             if (latestGroup?.[1]) latestGroup[1].bestMove = best;
             entry.bestSan = sanForUci(finishedFen, best);
           }
-          if (entry.scoreCp === null && entry.mate === null && !wasStopped) {
+          if (entry.scoreCp === null && entry.mate === null && (!wasStopped || wasTimedOut)) {
             // Some terminal positions produce bestmove (none) without a normal
             // score line. Encode checkmate/draws explicitly for the last ply.
             try {
@@ -2174,7 +2227,10 @@
               console.warn('Не удалось определить терминальную оценку:', error);
             }
           }
-          entry.complete = !wasStopped && (entry.scoreCp !== null || entry.mate !== null);
+          // A timeout stop is a bounded, usable result when Stockfish has
+          // emitted a score; deliberate hand-off stops remain partial so that
+          // a still-needed FEN can be analyzed again from the queue.
+          entry.complete = (!wasStopped || wasTimedOut) && (entry.scoreCp !== null || entry.mate !== null);
           entry.status = entry.complete ? 'complete' : wasStopped ? 'partial' : 'error';
           if (entry.complete && !entry.multiPV[1]) {
             entry.multiPV[1] = { scoreCp: entry.scoreCp, mate: entry.mate, depth: entry.depth, bestMove: entry.bestMove };
@@ -2186,15 +2242,18 @@
 
         engineBusy = false;
         stopRequested = false;
+        engineStopReason = null;
         currentSearchFen = null;
 
         if (finishedEpoch === analysisEpoch) {
           if (finishedFen && getAnalysisEntry(finishedFen).complete) {
             queueReadyClassificationEdges(finishedFen);
             if (batchAnalysis?.pendingFens.has(finishedFen)) batchAnalysis.pendingFens.delete(finishedFen);
-          } else if (finishedFen && !wasStopped && batchAnalysis?.pendingFens.has(finishedFen)) {
+          } else if (finishedFen && (!wasStopped || wasTimedOut) && batchAnalysis?.pendingFens.has(finishedFen)) {
             batchAnalysis.failedFen = finishedFen;
-            failBatchAnalysis('Полный анализ не завершён: Stockfish не вернул оценку для одной из позиций.');
+            failBatchAnalysis(wasTimedOut
+              ? 'Полный анализ не завершён: Stockfish не вернул оценку за 1,5 секунды для одной из позиций.'
+              : 'Полный анализ не завершён: Stockfish не вернул оценку для одной из позиций.');
           }
           // One final UI update per completed search, never per info depth.
           if (game.fen() === finishedFen) {
