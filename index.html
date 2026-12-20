@@ -363,9 +363,13 @@
         const afterFen = positionFenAt(line, ply, lineStartingFen);
         const record = line[ply - 1];
         const moveKey = `${record.from}${record.to}${record.promotion || ''}`;
-        // Shared prefixes across mainline/variations classify once, then fan
-        // the resulting UI mark out to each notation node.
-        const jobKey = `${beforeFen}\u0000${afterFen}\u0000${moveKey}`;
+        const previousRecord = ply > 1 ? line[ply - 2] : null;
+        const previousMoveKey = previousRecord
+          ? `${previousRecord.color || ''}${previousRecord.from || ''}${previousRecord.to || ''}${previousRecord.promotion || ''}:${previousRecord.captured || ''}:${previousRecord.san || ''}`
+          : 'none';
+        // Share identical edges only when their immediately preceding move is
+        // also identical: recapture filtering depends on this history detail.
+        const jobKey = `${beforeFen}\u0000${afterFen}\u0000${moveKey}\u0000${previousMoveKey}`;
         let job = jobsByKey.get(jobKey);
         if (!job) {
           job = classificationJobRegistry.get(jobKey);
@@ -376,6 +380,8 @@
               beforeFen,
               afterFen,
               record,
+              previousRecord,
+              nullMoveFen: null,
               paths: [],
             };
             classificationJobRegistry.set(jobKey, job);
@@ -385,9 +391,10 @@
             job.beforeFen = beforeFen;
             job.afterFen = afterFen;
             job.record = record;
+            job.previousRecord = previousRecord;
           }
           jobsByKey.set(jobKey, job);
-          for (const fen of [beforeFen, afterFen]) {
+          for (const fen of [beforeFen, afterFen, job.nullMoveFen].filter(Boolean)) {
             let list = byFen.get(fen);
             if (!list) byFen.set(fen, list = []);
             list.push(job);
@@ -432,6 +439,8 @@
         const beforeEval = analysisCache.get(job.beforeFen);
         const afterEval = analysisCache.get(job.afterFen);
         if (!beforeEval?.complete || !afterEval?.complete) continue;
+        const nullEntry = job.nullMoveFen ? analysisCache.get(job.nullMoveFen) : null;
+        if (job.nullMoveFen && !nullEntry?.complete && !['error', 'partial'].includes(nullEntry?.status)) continue;
         queuedClassificationEdges.add(job.id);
         classificationQueue.push(job);
       }
@@ -470,20 +479,67 @@
       }
     }
 
+    function makeNullMoveFen(fen) {
+      try {
+        const parts = String(fen || '').trim().split(/\s+/);
+        if (parts.length !== 6 || !['w', 'b'].includes(parts[1])) return null;
+        const sideToMove = parts[1];
+        parts[1] = sideToMove === 'w' ? 'b' : 'w';
+        parts[3] = '-'; // A null move forfeits any en-passant right.
+        parts[4] = String(Math.max(0, Number(parts[4]) || 0) + 1);
+        if (sideToMove === 'b') parts[5] = String(Math.max(1, Number(parts[5]) || 1) + 1);
+        const nullFen = parts.join(' ');
+        new Chess(nullFen); // Reject malformed or impossible FENs before queuing Stockfish.
+        return nullFen;
+      } catch {
+        return null;
+      }
+    }
+
+    function registerNullMoveClassificationEdge(job, nullMoveFen) {
+      if (!nullMoveFen) return;
+      job.nullMoveFen = nullMoveFen;
+      let jobs = classificationEdgesByFen.get(nullMoveFen);
+      if (!jobs) classificationEdgesByFen.set(nullMoveFen, jobs = []);
+      if (!jobs.some(candidate => candidate.id === job.id)) jobs.push(job);
+    }
+
     function processClassificationEdge(job) {
       if (processedClassificationEdges.has(job.id)) return;
       const beforeEval = analysisCache.get(job.beforeFen);
       const afterEval = analysisCache.get(job.afterFen);
       if (!beforeEval?.complete || !afterEval?.complete) return;
-      processedClassificationEdges.add(job.id);
 
+      const nullMoveFen = job.nullMoveFen || makeNullMoveFen(job.afterFen);
+      const cachedNullMoveEval = nullMoveFen ? analysisCache.get(nullMoveFen) : null;
+      const nullMoveEval = cachedNullMoveEval?.complete ? cachedNullMoveEval : null;
+      const nullMoveAnalysisUnavailable = !nullMoveFen
+        || !!cachedNullMoveEval && ['error', 'partial'].includes(cachedNullMoveEval.status);
       const mark = classifyMove({
         record: job.record,
+        previousRecord: job.previousRecord,
         beforeFen: job.beforeFen,
         afterFen: job.afterFen,
         beforeEval,
         afterEval,
+        nullMoveEval,
+        nullMoveAnalysisUnavailable,
       });
+
+      // Only tactical candidates that passed the EP, MultiPV and hard-filter
+      // checks enqueue the extra null-move position. Ordinary moves incur no
+      // additional Stockfish search.
+      if (mark?.requiresNullMoveAnalysis && nullMoveFen && !nullMoveAnalysisUnavailable) {
+        registerNullMoveClassificationEdge(job, nullMoveFen);
+        const nullEntry = getAnalysisEntry(nullMoveFen);
+        if (!nullEntry.complete) {
+          if (batchAnalysis) batchAnalysis.pendingFens.add(nullMoveFen);
+          enqueueAnalysis(nullMoveFen, true);
+          return;
+        }
+      }
+
+      processedClassificationEdges.add(job.id);
       classificationResults.set(job.id, mark);
       applyClassificationResult(job, mark);
     }
@@ -1245,7 +1301,7 @@
       }
     }
 
-    // Stockfish 19 analyzes positions in a single worker with MultiPV 2.
+    // Stockfish 19 analyzes positions in a single worker with MultiPV 3.
     // The FEN cache is shared by live analysis and the full-line batch analysis.
     // The threaded build is used only when Cross-Origin Isolation is available.
     let engineSupportsMultiThread = false;
@@ -1263,8 +1319,9 @@
     let analysisEpoch = 0;
     const analysisCache = new Map();
     const engineQueue = [];
+    const ENGINE_MULTI_PV = 3;
     const ANALYSIS_DEPTH = 16;
-    const ANALYSIS_TIMEOUT_MS = 1500;
+    const ANALYSIS_TIMEOUT_MS = 2500;
 
     function clearEngineSearchTimeout() {
       if (engineSearchTimeoutId !== null) {
@@ -1311,7 +1368,7 @@
           depth: 0,
           bestMove: '',
           bestSan: '',
-          multiPV: { 1: null, 2: null },
+          multiPV: { 1: null, 2: null, 3: null },
           multiPVByDepth: new Map(),
           complete: false,
           status: 'queued',
@@ -1492,7 +1549,7 @@
       entry.depth = 0;
       entry.bestMove = '';
       entry.bestSan = '';
-      entry.multiPV = { 1: null, 2: null };
+      entry.multiPV = { 1: null, 2: null, 3: null };
       entry.multiPVByDepth.clear();
       entry.status = 'running';
       updateEvaluationBar();
@@ -2171,9 +2228,9 @@
           engineWorker.postMessage(`setoption name Threads value ${threads}`);
         }
 
-        // Apply the same memory and MultiPV settings in both engine builds.
+        // Apply the same memory and three-line MultiPV settings in both engine builds.
         engineWorker.postMessage('setoption name Hash value 32');
-        engineWorker.postMessage('setoption name MultiPV value 2');
+        engineWorker.postMessage(`setoption name MultiPV value ${ENGINE_MULTI_PV}`);
         if (engineRestartPending) {
           engineRestartPending = false;
           engineWorker.postMessage('ucinewgame');
@@ -2202,11 +2259,11 @@
         const mateMatch = line.match(/\bscore mate (-?\d+)/);
         const pvMatch = line.match(/\bpv\s+([a-h][1-8][a-h][1-8][qrbn]?)/);
         const depth = depthMatch ? Number(depthMatch[1]) : 0;
-        // UCI omits the multipv token for a single-PV engine; with MultiPV=2,
-        // Stockfish emits an explicit "multipv 1" / "multipv 2" on scored lines.
+        // UCI omits the multipv token for a single-PV engine; with MultiPV=3,
+        // Stockfish emits an explicit multipv rank for each scored PV line.
         const multipv = multipvMatch ? Number(multipvMatch[1]) : 1;
 
-        if (currentSearchEpoch === analysisEpoch && (multipv === 1 || multipv === 2) && depth > 0 && (cpMatch || mateMatch)) {
+        if (currentSearchEpoch === analysisEpoch && (multipv >= 1 && multipv <= ENGINE_MULTI_PV) && depth > 0 && (cpMatch || mateMatch)) {
           const entry = getAnalysisEntry(currentSearchFen);
           const existing = entry.multiPV[multipv];
           if (!existing || depth >= existing.depth) {
@@ -2221,7 +2278,7 @@
             const bestMove = pvMatch ? pvMatch[1] : existing?.bestMove || '';
             const normalizedLine = { scoreCp, mate, depth, bestMove };
             entry.multiPV[multipv] = normalizedLine;
-            // WintrChess requires MultiPV 1 and 2 from the same search depth.
+            // Keep all three PV ranks grouped by depth; tricky requires a matched trio.
             const depthGroup = entry.multiPVByDepth.get(depth) || {};
             depthGroup[multipv] = normalizedLine;
             entry.multiPVByDepth.set(depth, depthGroup);
@@ -2296,11 +2353,20 @@
           if (finishedFen && getAnalysisEntry(finishedFen).complete) {
             queueReadyClassificationEdges(finishedFen);
             if (batchAnalysis?.pendingFens.has(finishedFen)) batchAnalysis.pendingFens.delete(finishedFen);
-          } else if (finishedFen && (!wasStopped || wasTimedOut) && batchAnalysis?.pendingFens.has(finishedFen)) {
-            batchAnalysis.failedFen = finishedFen;
-            failBatchAnalysis(wasTimedOut
-              ? 'Полный анализ не завершён: Stockfish не вернул оценку за 1,5 секунды для одной из позиций.'
-              : 'Полный анализ не завершён: Stockfish не вернул оценку для одной из позиций.');
+          } else if (finishedFen && (!wasStopped || wasTimedOut)) {
+            const nullMoveJobs = (classificationEdgesByFen.get(finishedFen) || [])
+              .filter(job => job.nullMoveFen === finishedFen);
+            if (nullMoveJobs.length) {
+              // A failed auxiliary search only disables Tricky for these moves;
+              // it must not fail the whole game analysis, including live mode.
+              if (batchAnalysis?.pendingFens.has(finishedFen)) batchAnalysis.pendingFens.delete(finishedFen);
+              queueReadyClassificationEdges(finishedFen);
+            } else if (batchAnalysis?.pendingFens.has(finishedFen)) {
+              batchAnalysis.failedFen = finishedFen;
+              failBatchAnalysis(wasTimedOut
+                ? 'Полный анализ не завершён: Stockfish не вернул оценку за 2,5 секунды для одной из позиций.'
+                : 'Полный анализ не завершён: Stockfish не вернул оценку для одной из позиций.');
+            }
           }
           // One final UI update per completed search, never per info depth.
           if (game.fen() === finishedFen) {

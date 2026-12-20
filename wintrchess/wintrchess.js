@@ -5,14 +5,38 @@
  * Generated from the WintrChess extracted TypeScript source package.
  * Original source logic and opening database retained; TypeScript types erased.
  * Modified for Desert Chess by wal1k (2026): browser integration and UI
- * adaptation; Missed Win removal; Tricky classification, Expected Points and
- * MultiPV integration; capture exclusions and diagnostic output.
+ * adaptation; Missed Win removal; strict MultiPV-3 Tricky classification,
+ * null-move threat verification, material filters and EP diagnostics.
  * Runtime dependency: chess.js (injected by the host page). Utility helpers
  * are implemented locally in this bundle.
  * License: GNU GPL v3; see ./LICENSE and ../LICENSES.txt.
  */
 (function(root) {
   'use strict';
+
+  // Canonical EP-loss boundaries used by the move classifier below.
+  // Values are fractions of expected points (0..1), not percentages.
+  const EP_LOSS_THRESHOLDS = Object.freeze({
+    BEST_MAX: 0.01,
+    EXCELLENT_MAX: 0.045,
+    GOOD_MAX: 0.08,
+    INACCURACY_MAX: 0.12,
+    MISTAKE_MAX: 0.22
+  });
+
+  // Tricky spans the existing categories from just above Excellent to just
+  // below Mistake: (0.045, 0.12). Thus Good and Inaccuracy are eligible bands.
+  // Both ends are exclusive, matching the regular point-loss classifier.
+  const TRICKY_CONFIG = Object.freeze({
+    MIN_EP_LOSS: EP_LOSS_THRESHOLDS.EXCELLENT_MAX,
+    MAX_EP_LOSS: EP_LOSS_THRESHOLDS.INACCURACY_MAX,
+    MIN_OPP_DIFF_EP: 0.12,        // Best defensive reply must beat PV2 by at least 0.12 EP.
+    NULL_MOVE_THREAT_CP: 150,    // Minimum score drop when the opponent passes.
+    NULL_MOVE_THREAT_EP: 0.15,   // Or the equivalent Expected Points drop.
+    MIN_EP_AFTER_MOVE: 0.35,     // Do not call a move Tricky if it leaves a previously equal/better side below this.
+    EQUAL_POSITION_EP: 0.50,
+    REQUIRED_OPPONENT_MULTIPV: 3
+  });
 
   function deepEqual(a, b) {
     if (a === b) return true;
@@ -345,19 +369,19 @@ function pointLossClassify(previous, current) {
     }
     // Centipawn to centipawn evaluations
     const pointLoss = (0, expectedPoints_js_1.getExpectedPointsLoss)(previous.evaluation, current.evaluation, (0, PieceColour_js_1.adaptPieceColour)(current.playedMove.color));
-    if (pointLoss < 0.01) {
+    if (pointLoss < EP_LOSS_THRESHOLDS.BEST_MAX) {
         return Classification_js_1.Classification.BEST;
     }
-    else if (pointLoss < 0.045) {
+    else if (pointLoss < EP_LOSS_THRESHOLDS.EXCELLENT_MAX) {
         return Classification_js_1.Classification.EXCELLENT;
     }
-    else if (pointLoss < 0.08) {
+    else if (pointLoss < EP_LOSS_THRESHOLDS.GOOD_MAX) {
         return Classification_js_1.Classification.OKAY;
     }
-    else if (pointLoss < 0.12) {
+    else if (pointLoss < EP_LOSS_THRESHOLDS.INACCURACY_MAX) {
         return Classification_js_1.Classification.INACCURACY;
     }
-    else if (pointLoss < 0.22) {
+    else if (pointLoss < EP_LOSS_THRESHOLDS.MISTAKE_MAX) {
         return Classification_js_1.Classification.MISTAKE;
     }
     else {
@@ -4577,26 +4601,40 @@ function getNodeChain(rootNode, expand = false) {
       if (!entry) return null;
       const groups = entry.multiPVByDepth;
       if (groups && typeof groups.entries === 'function') {
-        const candidates = Array.from(groups.entries()).filter(([, group]) => group && group[1]).sort((a, b) => Number(b[0]) - Number(a[0]));
-        const matched = candidates.find(([, group]) => !!group[2]);
-        const chosen = matched || candidates[0];
+        const candidates = Array.from(groups.entries())
+          .filter(([, group]) => group && group[1])
+          .sort((a, b) => Number(b[0]) - Number(a[0]));
+        // Prefer a complete three-line group, then the best available matched
+        // group. Ordinary classification can still proceed with a single PV.
+        const chosen = candidates.find(([, group]) => group[1] && group[2] && group[3])
+          || candidates.find(([, group]) => group[1] && group[2])
+          || candidates[0];
         if (chosen) return { depth: Number(chosen[0]), group: chosen[1] };
       }
-      const one = entry.multiPV?.[1];
-      if (one) {
-        const two = entry.multiPV?.[2];
-        return { depth: one.depth || entry.depth || 0, group: { 1: one, ...(two && two.depth === one.depth ? { 2: two } : {}) } };
+
+      const group = {};
+      const firstLine = entry.multiPV?.[1];
+      const depth = Number(firstLine?.depth || entry.depth || 0);
+      for (const index of [1, 2, 3]) {
+        const line = entry.multiPV?.[index];
+        const lineDepth = Number(line?.depth || entry.depth || 0);
+        if (line && (index === 1 || lineDepth === depth)) group[index] = line;
       }
+      if (group[1]) return { depth, group };
       if (entry.scoreCp !== null && entry.scoreCp !== undefined || entry.mate !== null && entry.mate !== undefined) {
-        return { depth: entry.depth || 0, group: { 1: { scoreCp: entry.scoreCp, mate: entry.mate, depth: entry.depth || 0, bestMove: entry.bestMove || '' } } };
+        return {
+          depth: entry.depth || 0,
+          group: { 1: { scoreCp: entry.scoreCp, mate: entry.mate, depth: entry.depth || 0, bestMove: entry.bestMove || '' } }
+        };
       }
       return null;
     }
+
     function makeEngineLines(entry, fen) {
       const selected = selectDepthGroup(entry);
       if (!selected) return [];
       const lines = [];
-      for (const index of [1, 2]) {
+      for (const index of [1, 2, 3]) {
         const raw = selected.group[index];
         if (!raw) continue;
         const evaluation = evaluationForLine(raw);
@@ -4610,13 +4648,21 @@ function getNodeChain(rootNode, expand = false) {
             san = move?.san || '';
           } catch (_) {}
         }
-        lines.push({ source: 'stockfish-19-lite-single', depth: Number(raw.depth || selected.depth || 0), index, evaluation, moves: san && uci ? [{ san, uci }] : [] });
+        lines.push({
+          source: 'stockfish-19-lite-single',
+          depth: Number(raw.depth || selected.depth || 0),
+          index,
+          evaluation,
+          moves: san && uci ? [{ san, uci }] : []
+        });
       }
       return lines;
     }
+
     function normalizeMoveColour(color) {
       return color === 'b' || color === PieceColour.BLACK ? PieceColour.BLACK : PieceColour.WHITE;
     }
+
     function evalWinPercent(evaluation, color) {
       if (!evaluation) return null;
       const sign = color === 'b' || color === PieceColour.BLACK ? -1 : 1;
@@ -4627,7 +4673,16 @@ function getNodeChain(rootNode, expand = false) {
       const value = Number(evaluation.value) * sign;
       return core.getExpectedPoints({ type: 'centipawn', value }, { moveColour: PieceColour.WHITE }) * 100;
     }
-    const TRICKY_PIECE_VALUES = Object.freeze({ p: 1, n: 3, b: 3, r: 5, q: 9, k: 1000 });
+
+    function expectedPointsForColour(evaluation, colour) {
+      const percent = evalWinPercent(evaluation, colour);
+      return Number.isFinite(percent) ? percent / 100 : null;
+    }
+
+    function centipawnsForColour(evaluation, colour) {
+      if (!evaluation || evaluation.type !== 'centipawn' || !Number.isFinite(Number(evaluation.value))) return null;
+      return Number(evaluation.value) * (colour === PieceColour.WHITE ? 1 : -1);
+    }
 
     function oppositeMoveColour(colour) {
       return colour === PieceColour.WHITE ? PieceColour.BLACK : PieceColour.WHITE;
@@ -4635,78 +4690,6 @@ function getNodeChain(rootNode, expand = false) {
 
     function colourToFenSide(colour) {
       return colour === PieceColour.WHITE ? 'w' : 'b';
-    }
-
-    function pieceValue(type) {
-      return TRICKY_PIECE_VALUES[type] || 0;
-    }
-
-    function wasPieceAttackedBeforeMove(record, beforeFen, moveColour) {
-      const board = new chessModule.Chess(beforeFen);
-      const piece = board.get(record.from);
-      if (!piece || piece.color !== colourToFenSide(moveColour)) return false;
-      const opponentColour = colourToFenSide(oppositeMoveColour(moveColour));
-      return board.attackers(record.from, opponentColour).length > 0;
-    }
-
-    function isSafeRetreat(record, beforeFen, afterFen, moveColour) {
-      if (!record || record.captured || !wasPieceAttackedBeforeMove(record, beforeFen, moveColour)) return false;
-      try {
-        const board = new chessModule.Chess(afterFen);
-        const movedPiece = board.get(record.to);
-        if (!movedPiece || movedPiece.color !== colourToFenSide(moveColour)) return false;
-        const opponentColour = colourToFenSide(oppositeMoveColour(moveColour));
-        return board.attackers(record.to, opponentColour).length === 0;
-      } catch (_) {
-        return false;
-      }
-    }
-
-    function getOpponentReplyInfo(afterFen, afterLines, moveColour) {
-      const bestReply = afterLines.find(line => line.index === 1)?.evaluation;
-      const secondReply = afterLines.find(line => line.index === 2)?.evaluation;
-      if (!bestReply) {
-        return {
-          opponentEpDrop: null,
-          hasUniqueReply: null,
-          multiPV2Available: false,
-          legalReplyCount: null,
-          source: 'multipv1-unavailable'
-        };
-      }
-
-      if (secondReply) {
-        const opponentColour = oppositeMoveColour(moveColour);
-        const opponentEpDrop = core.getExpectedPointsLoss(bestReply, secondReply, opponentColour);
-        return {
-          opponentEpDrop,
-          hasUniqueReply: Number.isFinite(opponentEpDrop) && opponentEpDrop >= 0.14,
-          multiPV2Available: true,
-          legalReplyCount: null,
-          source: 'multipv2'
-        };
-      }
-
-      // Count legal replies for diagnostics only: one legal move is forced,
-      // not evidence that the opponent has a choice they can get wrong.
-      try {
-        const legalReplyCount = new chessModule.Chess(afterFen).moves().length;
-        return {
-          opponentEpDrop: null,
-          hasUniqueReply: legalReplyCount === 1 ? false : null,
-          multiPV2Available: false,
-          legalReplyCount,
-          source: legalReplyCount === 1 ? 'single-legal-reply' : 'multipv2-unavailable'
-        };
-      } catch (_) {
-        return {
-          opponentEpDrop: null,
-          hasUniqueReply: null,
-          multiPV2Available: false,
-          legalReplyCount: null,
-          source: 'multipv2-unavailable'
-        };
-      }
     }
 
     function moveFactsFromUci(fen, uci) {
@@ -4722,11 +4705,8 @@ function getNodeChain(rootNode, expand = false) {
 
     function moveFactsFromRecord(fen, record) {
       if (!record?.from || !record?.to) return null;
-      // PGN/imported move records intentionally contain only from/to/promotion;
-      // replay the move to recover chess.js' canonical `piece` and `captured` fields.
-      const canonical = moveFactsFromUci(fen, uciFromRecord(record));
-      if (canonical) return canonical;
-      return {
+      // Imported PGN records may omit piece/capture metadata; replay to recover it.
+      return moveFactsFromUci(fen, uciFromRecord(record)) || {
         from: record.from,
         to: record.to,
         piece: record.piece,
@@ -4739,99 +4719,419 @@ function getNodeChain(rootNode, expand = false) {
       return moveFactsFromUci(fen, uci)?.san || String(uci || '');
     }
 
-    function getTrickyMoveDetails({ record, beforeFen, afterFen, beforeLines, afterLines, moveColour, playedUci }) {
+    function getMoveResultFen(fen, uci) {
+      const move = moveFactsFromUci(fen, uci);
+      if (!move) return null;
+      try {
+        const board = new chessModule.Chess(fen);
+        board.move({ from: move.from, to: move.to, ...(move.promotion ? { promotion: move.promotion } : {}) });
+        return board.fen();
+      } catch (_) {
+        return null;
+      }
+    }
+
+    function firstPieceOnRay(board, originSquare, fileStep, rankStep) {
+      let file = originSquare.charCodeAt(0) - 97 + fileStep;
+      let rank = Number(originSquare[1]) + rankStep;
+      while (file >= 0 && file < 8 && rank >= 1 && rank <= 8) {
+        const square = `${String.fromCharCode(97 + file)}${rank}`;
+        const piece = board.get(square);
+        if (piece) return { square, piece };
+        file += fileStep;
+        rank += rankStep;
+      }
+      return null;
+    }
+
+    function isPinnedToEnemyQueenOrKing(board, targetSquare, moverSide, enemySide) {
+      const directions = [
+        [1, 0], [-1, 0], [0, 1], [0, -1],
+        [1, 1], [1, -1], [-1, 1], [-1, -1]
+      ];
+      for (const [fileStep, rankStep] of directions) {
+        const royal = firstPieceOnRay(board, targetSquare, fileStep, rankStep);
+        if (!royal || royal.piece.color !== enemySide || !['q', 'k'].includes(royal.piece.type)) continue;
+        const attacker = firstPieceOnRay(board, targetSquare, -fileStep, -rankStep);
+        if (!attacker || attacker.piece.color !== moverSide) continue;
+        const diagonal = fileStep !== 0 && rankStep !== 0;
+        const isCompatibleSlider = attacker.piece.type === 'q'
+          || (diagonal ? attacker.piece.type === 'b' : attacker.piece.type === 'r');
+        if (isCompatibleSlider) return true;
+      }
+      return false;
+    }
+
+    function getNewlyAttackedEnemyTargets(beforeFen, afterFen, moveColour) {
+      try {
+        const beforeBoard = new chessModule.Chess(beforeFen);
+        const afterBoard = new chessModule.Chess(afterFen);
+        const moverSide = colourToFenSide(moveColour);
+        const enemySide = colourToFenSide(oppositeMoveColour(moveColour));
+        const targets = [];
+        for (const file of 'abcdefgh') {
+          for (let rank = 1; rank <= 8; rank += 1) {
+            const square = `${file}${rank}`;
+            const afterPiece = afterBoard.get(square);
+            if (!afterPiece || afterPiece.color !== enemySide || afterPiece.type === 'k') continue;
+            const beforePiece = beforeBoard.get(square);
+            const samePieceWasThere = beforePiece?.color === afterPiece.color && beforePiece?.type === afterPiece.type;
+            const previousAttackers = samePieceWasThere ? beforeBoard.attackers(square, moverSide) : [];
+            const currentAttackers = afterBoard.attackers(square, moverSide);
+            // Count a newly added attacker as a tactical change too: a move can
+            // create a double attack or uncover a second attacker even when the
+            // target was already attacked before the move.
+            const addedAttacker = currentAttackers.some(attacker => !previousAttackers.includes(attacker));
+            // A line can become a pin without adding a new attacker to the
+            // pinned piece (for example, when a blocker behind it moves away).
+            const wasPinned = samePieceWasThere
+              && isPinnedToEnemyQueenOrKing(beforeBoard, square, moverSide, enemySide);
+            const isNowPinned = isPinnedToEnemyQueenOrKing(afterBoard, square, moverSide, enemySide);
+            if (addedAttacker || (!wasPinned && isNowPinned)) targets.push({ square, type: afterPiece.type });
+          }
+        }
+        return targets;
+      } catch (_) {
+        return [];
+      }
+    }
+
+    function wasPieceAttackedBeforeMove(record, beforeFen, moveColour) {
+      try {
+        const board = new chessModule.Chess(beforeFen);
+        const piece = board.get(record.from);
+        if (!piece || piece.color !== colourToFenSide(moveColour)) return false;
+        return board.attackers(record.from, colourToFenSide(oppositeMoveColour(moveColour))).length > 0;
+      } catch (_) {
+        return false;
+      }
+    }
+
+    function isSafeRetreat(record, beforeFen, afterFen, moveColour) {
+      if (!record || record.captured || !wasPieceAttackedBeforeMove(record, beforeFen, moveColour)) return false;
+      try {
+        const board = new chessModule.Chess(afterFen);
+        const movedPiece = board.get(record.to);
+        if (!movedPiece || movedPiece.color !== colourToFenSide(moveColour)) return false;
+        return board.attackers(record.to, colourToFenSide(oppositeMoveColour(moveColour))).length === 0;
+      } catch (_) {
+        return false;
+      }
+    }
+
+    function isSimpleFlankPawnPoke(record, beforeFen, afterFen, moveColour, afterLines) {
+      const facts = moveFactsFromRecord(beforeFen, record);
+      if (facts?.piece !== 'p') return false;
+      const isWhite = moveColour === PieceColour.WHITE;
+      const expectedFromRank = isWhite ? '2' : '7';
+      const expectedToRank = isWhite ? '4' : '5';
+      if (record.from?.[1] !== expectedFromRank || record.to?.[1] !== expectedToRank) return false;
+      if (!'fgh'.includes(record.from?.[0] || '')) return false;
+
+      try {
+        const beforeBoard = new chessModule.Chess(beforeFen);
+        const afterBoard = new chessModule.Chess(afterFen);
+        if (afterBoard.isCheck()) return false; // A checking pawn push is a counter-threat.
+        const kingHomeSquares = isWhite ? ['g1', 'c1'] : ['g8', 'c8'];
+        const kingSquare = kingHomeSquares.find(square => {
+          const piece = beforeBoard.get(square);
+          return piece?.type === 'k' && piece.color === colourToFenSide(moveColour);
+        }) || '';
+        if (!kingSquare) return false; // The king must already be castled.
+
+        const enemySide = colourToFenSide(oppositeMoveColour(moveColour));
+        const newlyAttackedTargets = getNewlyAttackedEnemyTargets(beforeFen, afterFen, moveColour);
+        if (newlyAttackedTargets.length !== 1) return false;
+        for (const target of newlyAttackedTargets) {
+          const attackers = afterBoard.attackers(target.square, colourToFenSide(moveColour));
+          if (!attackers.includes(record.to)) continue; // The pawn itself must be driving the piece.
+          const targetPiece = afterBoard.get(target.square);
+          if (!targetPiece || targetPiece.color !== enemySide) continue;
+          const escapeMoves = afterBoard.moves({ square: target.square, verbose: true });
+          const bestReply = afterLines.find(line => line.index === 1);
+          const bestReplyEp = bestReply?.evaluation
+            ? expectedPointsForColour(bestReply.evaluation, oppositeMoveColour(moveColour)) : null;
+          for (const escape of escapeMoves) {
+            try {
+              const escapeBoard = new chessModule.Chess(afterFen);
+              escapeBoard.move({ from: escape.from, to: escape.to, ...(escape.promotion ? { promotion: escape.promotion } : {}) });
+              if (!core.isPieceSafe(escapeBoard, {
+                color: enemySide,
+                square: escape.to,
+                type: targetPiece.type
+              })) continue;
+
+              // A geometrically safe retreat is only a hard filter when a
+              // Stockfish PV confirms that it preserves a comfortable position.
+              const escapeUci = `${escape.from}${escape.to}${escape.promotion || ''}`;
+              const escapeLine = afterLines.find(line => line.moves?.[0]?.uci === escapeUci);
+              const escapeEp = escapeLine?.evaluation
+                ? expectedPointsForColour(escapeLine.evaluation, oppositeMoveColour(moveColour)) : null;
+              if (Number.isFinite(bestReplyEp) && Number.isFinite(escapeEp)
+                && bestReplyEp - escapeEp <= TRICKY_CONFIG.MIN_OPP_DIFF_EP) return true;
+            } catch (_) {}
+          }
+        }
+      } catch (_) {}
+      return false;
+    }
+
+    function isSimpleSafeRetreat(record, beforeFen, afterFen, moveColour) {
+      if (!isSafeRetreat(record, beforeFen, afterFen, moveColour)) return false;
+      try {
+        if (new chessModule.Chess(afterFen).isCheck()) return false; // Check is a counter-threat.
+      } catch (_) { return false; }
+      // A retreat with a newly-created counterattack is not a quiet retreat.
+      return getNewlyAttackedEnemyTargets(beforeFen, afterFen, moveColour).length === 0;
+    }
+
+    function isOrdinaryRecapture(previousRecord, record, moveFacts) {
+      if (!moveFacts?.captured || !previousRecord?.to || previousRecord.to !== moveFacts.to) return false;
+      if (previousRecord.color && record?.color && previousRecord.color === record.color) return false;
+      const previousWasCapture = !!previousRecord.captured || /x/.test(String(previousRecord.san || ''));
+      return previousWasCapture;
+    }
+
+    function getOpponentReplyInfo(afterFen, afterLines, moveColour) {
+      const bestReply = afterLines.find(line => line.index === 1);
+      const secondReply = afterLines.find(line => line.index === 2);
+      const thirdReply = afterLines.find(line => line.index === TRICKY_CONFIG.REQUIRED_OPPONENT_MULTIPV);
+      let legalReplyCount = null;
+      try {
+        legalReplyCount = new chessModule.Chess(afterFen).moves().length;
+      } catch (_) {}
+
+      if (legalReplyCount === 1) {
+        return { bestEp: null, secondEp: null, opponentEpDrop: null, hasUniqueReply: false, multiPVCount: 0, legalReplyCount, source: 'single-legal-reply' };
+      }
+      if (!bestReply?.evaluation || !secondReply?.evaluation || !thirdReply?.evaluation) {
+        return {
+          bestEp: null,
+          secondEp: null,
+          opponentEpDrop: null,
+          hasUniqueReply: false,
+          multiPVCount: afterLines.filter(line => line.evaluation).length,
+          legalReplyCount,
+          source: 'multipv3-unavailable'
+        };
+      }
+
+      const opponentColour = oppositeMoveColour(moveColour);
+      const bestEp = expectedPointsForColour(bestReply.evaluation, opponentColour);
+      const secondEp = expectedPointsForColour(secondReply.evaluation, opponentColour);
+      const opponentEpDrop = bestEp === null || secondEp === null ? null : bestEp - secondEp;
+      return {
+        bestEp,
+        secondEp,
+        opponentEpDrop,
+        hasUniqueReply: legalReplyCount !== null
+          && legalReplyCount > 1
+          && Number.isFinite(opponentEpDrop)
+          && opponentEpDrop >= TRICKY_CONFIG.MIN_OPP_DIFF_EP,
+        multiPVCount: 3,
+        legalReplyCount,
+        source: 'multipv3'
+      };
+    }
+
+    function getMaterialSacrificeInfo(afterFen, record, playedMoveFacts, afterLines, moveColour, replyInfo) {
+      if (!playedMoveFacts?.to || !playedMoveFacts?.piece) return { isSacrifice: false, captureLossEP: null };
+      try {
+        const board = new chessModule.Chess(afterFen);
+        const hangingPiece = board.get(playedMoveFacts.to);
+        const enemySide = colourToFenSide(oppositeMoveColour(moveColour));
+        if (!hangingPiece || hangingPiece.color !== colourToFenSide(moveColour)) return { isSacrifice: false, captureLossEP: null };
+        const attacked = board.attackers(playedMoveFacts.to, enemySide).length > 0;
+        const safe = core.isPieceSafe(board, {
+          color: colourToFenSide(moveColour),
+          square: playedMoveFacts.to,
+          type: hangingPiece.type
+        });
+        if (!attacked || safe) return { isSacrifice: false, captureLossEP: null };
+
+        // Only accept the sacrifice if Stockfish explicitly ranks the capture
+        // among the three PVs and its EP is at least the configured amount worse.
+        const captureLine = afterLines.find(line => {
+          const reply = moveFactsFromUci(afterFen, line.moves?.[0]?.uci);
+          return reply?.to === playedMoveFacts.to && !!reply?.captured;
+        });
+        if (!captureLine?.evaluation || !Number.isFinite(replyInfo.bestEp)) {
+          return { isSacrifice: false, captureLossEP: null };
+        }
+        const captureEp = expectedPointsForColour(captureLine.evaluation, oppositeMoveColour(moveColour));
+        const captureLossEP = captureEp === null ? null : replyInfo.bestEp - captureEp;
+        return {
+          isSacrifice: Number.isFinite(captureLossEP) && captureLossEP >= TRICKY_CONFIG.MIN_OPP_DIFF_EP,
+          captureLossEP
+        };
+      } catch (_) {
+        return { isSacrifice: false, captureLossEP: null };
+      }
+    }
+
+    function isDuplicateBestMoveThreat(beforeFen, bestMoveUci, moveColour, playedTargets) {
+      if (!bestMoveUci || !playedTargets.length) return false;
+      const bestMoveFen = getMoveResultFen(beforeFen, bestMoveUci);
+      if (!bestMoveFen) return false;
+      const bestTargets = getNewlyAttackedEnemyTargets(beforeFen, bestMoveFen, moveColour);
+      const bestTargetSquares = new Set(bestTargets.map(target => target.square));
+      const sharedTargets = playedTargets.filter(target => bestTargetSquares.has(target.square)).length;
+      // A single-piece attack is duplicated by one shared target; a fork is
+      // duplicated only when at least two of its attacked targets are shared.
+      return sharedTargets >= Math.min(2, playedTargets.length);
+    }
+
+    function getNullMoveThreatInfo(afterLines, nullMoveEval, moveColour) {
+      const opponentColour = oppositeMoveColour(moveColour);
+      const opponentBest = afterLines.find(line => line.index === 1)?.evaluation;
+      const nullLines = makeEngineLines(nullMoveEval, nullMoveEval?.fen || '');
+      const nullEvaluation = nullLines.find(line => line.index === 1)?.evaluation;
+      if (!opponentBest || !nullEvaluation) return { isThreat: false, threatDropEP: null, threatDropCP: null };
+
+      const currentOpponentEP = expectedPointsForColour(opponentBest, opponentColour);
+      const nullOpponentEP = expectedPointsForColour(nullEvaluation, opponentColour);
+      const threatDropEP = currentOpponentEP === null || nullOpponentEP === null
+        ? null : currentOpponentEP - nullOpponentEP;
+      const currentOpponentCP = centipawnsForColour(opponentBest, opponentColour);
+      const nullOpponentCP = centipawnsForColour(nullEvaluation, opponentColour);
+      const threatDropCP = currentOpponentCP === null || nullOpponentCP === null
+        ? null : currentOpponentCP - nullOpponentCP;
+      const thresholdMet = (Number.isFinite(threatDropCP) && threatDropCP >= TRICKY_CONFIG.NULL_MOVE_THREAT_CP)
+        || (Number.isFinite(threatDropEP) && threatDropEP >= TRICKY_CONFIG.NULL_MOVE_THREAT_EP);
+      const mateForMover = nullEvaluation.type === 'mate'
+        ? Number(nullEvaluation.value) * (moveColour === PieceColour.WHITE ? 1 : -1) : null;
+      const mateInThree = Number.isFinite(mateForMover) && mateForMover > 0 && mateForMover <= 3;
+      return { isThreat: thresholdMet, thresholdMet, mateInThree, threatDropEP, threatDropCP };
+    }
+
+    function getTrickyMoveDetails({
+      record, previousRecord, beforeFen, afterFen, beforeLines, afterLines,
+      moveColour, playedUci, nullMoveEval, nullMoveAnalysisUnavailable = false
+    }) {
       const bestLine = beforeLines.find(line => line.index === 1);
       const playedLine = afterLines.find(line => line.index === 1);
       const bestMoveUci = bestLine?.moves?.[0]?.uci;
       if (!bestLine?.evaluation || !playedLine?.evaluation || !bestMoveUci) return null;
 
       const isBestMove = bestMoveUci === playedUci;
-      const expectedPointsLoss = core.getExpectedPointsLoss(bestLine.evaluation, playedLine.evaluation, moveColour);
+      const epBest = expectedPointsForColour(bestLine.evaluation, moveColour);
+      const epPlayed = expectedPointsForColour(playedLine.evaluation, moveColour);
+      const epLoss = epBest === null || epPlayed === null ? null : epBest - epPlayed;
       const replyInfo = getOpponentReplyInfo(afterFen, afterLines, moveColour);
-
       const playedMoveFacts = moveFactsFromRecord(beforeFen, record);
-      const playedCapture = playedMoveFacts?.captured || record?.captured || null;
-      // Compare against the piece that actually moved (a promoting pawn is still
-      // a pawn for this capture filter), never against the promoted piece value.
-      const movingPiece = playedMoveFacts?.piece || record?.piece || null;
-      const isSimpleEqualOrWinningCapture = !!playedCapture
-        && pieceValue(playedCapture) >= pieceValue(movingPiece);
-
+      const playedTargets = getNewlyAttackedEnemyTargets(beforeFen, afterFen, moveColour);
       const bestReplyUci = afterLines.find(line => line.index === 1)?.moves?.[0]?.uci || '';
-      const bestReplyFacts = moveFactsFromUci(afterFen, bestReplyUci);
-      const isProfitableSameSquareRecapture = !!playedCapture
-        && !!bestReplyFacts?.captured
-        && bestReplyFacts.to === (playedMoveFacts?.to || record?.to)
-        && pieceValue(bestReplyFacts.captured) >= pieceValue(bestReplyFacts.piece);
+      const afterBoard = new chessModule.Chess(afterFen);
+      const isCheck = afterBoard.isCheck();
+      const simpleFlankPawnPoke = isSimpleFlankPawnPoke(record, beforeFen, afterFen, moveColour, afterLines);
+      const simpleRetreat = isSimpleSafeRetreat(record, beforeFen, afterFen, moveColour);
+      // A recapture is a hard exclusion only when it creates no new tactical target.
+      const ordinaryRecapture = isOrdinaryRecapture(previousRecord, record, playedMoveFacts)
+        && playedTargets.length === 0
+        && !isCheck;
+      const sacrificeInfo = getMaterialSacrificeInfo(afterFen, record, playedMoveFacts, afterLines, moveColour, replyInfo);
+      const duplicateThreat = isDuplicateBestMoveThreat(beforeFen, bestMoveUci, moveColour, playedTargets);
 
-      const simpleSafeRetreat = !isBestMove && isSafeRetreat(record, beforeFen, afterFen, moveColour);
-      const makeDetails = (isTricky, reason) => ({
+      const details = (isTricky, reason, extra = {}) => ({
         isTricky,
-        materialSacrifice: false,
-        materialLoss: 0,
-        epLoss: expectedPointsLoss,
+        pendingNullMoveAnalysis: false,
+        epBest,
+        epPlayed,
+        epLoss,
         opponentEpDrop: replyInfo.opponentEpDrop,
         bestMoveUci,
         bestMoveSan: sanForUci(beforeFen, bestMoveUci),
         bestReplyUci,
         bestReplySan: bestReplyUci ? sanForUci(afterFen, bestReplyUci) : '',
-        playedMoveCaptured: playedCapture,
-        playedMovePiece: movingPiece,
-        multiPV2Available: replyInfo.multiPV2Available,
-        replySource: replyInfo.source,
+        playedMoveCaptured: playedMoveFacts?.captured || null,
+        playedMovePiece: playedMoveFacts?.piece || record?.piece || null,
+        multiPVCount: replyInfo.multiPVCount,
         legalReplyCount: replyInfo.legalReplyCount,
-        reason
+        materialSacrifice: sacrificeInfo.isSacrifice,
+        sacrificeCaptureLossEP: sacrificeInfo.captureLossEP,
+        nullMoveThreatEP: null,
+        nullMoveThreatCP: null,
+        reason,
+        ...extra
       });
 
-      const afterBoard = new chessModule.Chess(afterFen);
+      // Hard filters: these patterns are not tactical traps, regardless of later scores.
+      if (isBestMove) return details(false, 'played-best-move');
+      if (simpleFlankPawnPoke) return details(false, 'excluded-safe-flank-pawn-push');
+      if (ordinaryRecapture) return details(false, 'excluded-ordinary-recapture');
+      if (simpleRetreat) return details(false, 'excluded-simple-retreat');
 
-      // Checks are forcing moves, not Tricky traps: the opponent must answer check.
-      if (afterBoard.isCheck()) {
-        return makeDetails(false, 'excluded-checking-move');
+      // The EP interval is open at both ends: above the Excellent ceiling
+      // (0.045) and below the Mistake floor (0.12). It spans Good + Inaccuracy.
+      if (!Number.isFinite(epLoss) || !(epLoss > TRICKY_CONFIG.MIN_EP_LOSS && epLoss < TRICKY_CONFIG.MAX_EP_LOSS)) {
+        return details(false, 'outside-ep-loss-corridor');
       }
 
-      // A best reply that simply wins an undefended piece is a material blunder,
-      // not a tactical trap. Check the captured piece on the pre-reply board.
-      if (bestReplyFacts?.captured && !core.isPieceSafe(afterBoard, {
-        color: colourToFenSide(moveColour),
-        square: bestReplyFacts.to,
-        type: bestReplyFacts.captured
-      })) {
-        return makeDetails(false, 'excluded-blundered-hanging-piece');
+      // Do not call a move tricky when it turns an equal-or-better position into
+      // a clearly worse one: the mover must retain at least 0.35 expected points.
+      if (epBest >= TRICKY_CONFIG.EQUAL_POSITION_EP && epPlayed < TRICKY_CONFIG.MIN_EP_AFTER_MOVE) {
+        return details(false, 'position-too-poor-after-move');
       }
 
-      // Without a second engine line there is no reliable way to establish a
-      // tactical reply trap. Legal-reply counts remain diagnostic only.
-      if (!replyInfo.multiPV2Available) {
-        return makeDetails(false, 'multipv2-unavailable');
+      // An opponent must have a real choice, with at least three engine PVs and
+      // a 12-point EP gap between the best and second-best defensive replies.
+      if (replyInfo.legalReplyCount === 1) return details(false, 'opponent-has-only-one-legal-reply');
+      if (!replyInfo.hasUniqueReply) return details(false, 'no-unique-opponent-defense');
+
+      // A duplicated tactical target is not a new idea, even when the played
+      // move also leaves a piece en prise. Apply this test to sacrifices too.
+      if (playedTargets.length && duplicateThreat) return details(false, 'duplicates-best-move-threat');
+
+      // A hanging piece qualifies only when Stockfish explicitly shows that
+      // taking it loses at least 0.12 EP compared with the best reply.
+      if (sacrificeInfo.isSacrifice) {
+        return details(true, 'material-sacrifice-with-losing-capture');
       }
 
-      // Absolute hard exclusions. Return immediately so no later EP, best-move,
-      // retreat, or MultiPV branch can reclassify these ordinary captures.
-      if (isSimpleEqualOrWinningCapture) {
-        return makeDetails(false, 'excluded-equal-or-higher-value-capture');
-      }
-      if (isProfitableSameSquareRecapture) {
-        return makeDetails(false, 'excluded-profitable-same-square-recapture');
+      // A check cannot be passed in a legal position. A non-trivial check that
+      // passed the unique-defense test is treated as a forcing tactical motif;
+      // ordinary checks have already failed that test above.
+      if (isCheck) return details(true, 'non-trivial-forcing-check');
+
+      // A non-check tactical idea must be either a newly-created attack or a
+      // forced mate in 1-3 after a null move. The latter is verified by the
+      // auxiliary search, so candidates without an attacked target still need
+      // that search before they can be rejected as non-tactical.
+      if (!nullMoveEval) {
+        return details(false, nullMoveAnalysisUnavailable ? 'null-move-analysis-unavailable' : 'null-move-analysis-required', {
+          pendingNullMoveAnalysis: !nullMoveAnalysisUnavailable
+        });
       }
 
-      let reason = 'eligible';
-      let isTricky = false;
-      if (isBestMove) reason = 'played-best-move';
-      else if (!Number.isFinite(expectedPointsLoss)) reason = 'expected-points-unavailable';
-      // Zero EP loss is valid: a non-best move may still create a tactical trap.
-      else if (expectedPointsLoss < 0 || expectedPointsLoss > 0.10) reason = 'outside-ep-loss-range';
-      else if (simpleSafeRetreat) reason = 'excluded-safe-retreat';
-      else if (replyInfo.multiPV2Available && !replyInfo.hasUniqueReply) reason = 'opponent-has-more-than-one-good-reply';
-      else {
-        isTricky = true;
-        reason = 'unique-opponent-reply';
+      // Passing the opponent's move hands the mover a second turn. A direct
+      // attack or mate-in-3 motif is accepted only when the opponent's expected
+      // points also fall by at least 0.15 EP or its score by at least 150 cp.
+      const nullThreat = getNullMoveThreatInfo(afterLines, nullMoveEval, moveColour);
+      const hasTacticalMotif = playedTargets.length > 0 || nullThreat.mateInThree;
+      if (!hasTacticalMotif) {
+        return details(false, 'no-new-tactical-target-or-forced-mate', {
+          nullMoveThreatEP: nullThreat.threatDropEP,
+          nullMoveThreatCP: nullThreat.threatDropCP
+        });
+      }
+      if (!nullThreat.isThreat) {
+        return details(false, 'null-move-does-not-confirm-threat', {
+          nullMoveThreatEP: nullThreat.threatDropEP,
+          nullMoveThreatCP: nullThreat.threatDropCP
+        });
       }
 
-      return makeDetails(isTricky, reason);
+      return details(true, nullThreat.mateInThree ? 'unique-null-move-mate-threat' : 'unique-null-move-tactical-threat', {
+        nullMoveThreatEP: nullThreat.threatDropEP,
+        nullMoveThreatCP: nullThreat.threatDropCP
+      });
     }
 
-    function classifyMove({ record, beforeFen, afterFen, beforeEval, afterEval, includeBrilliant = true, includeCritical = true, includeTheory = true }) {
+    function classifyMove({
+      record, previousRecord = null, beforeFen, afterFen, beforeEval, afterEval,
+      nullMoveEval = null, nullMoveAnalysisUnavailable = false,
+      includeBrilliant = true, includeCritical = true, includeTheory = true
+    }) {
       if (!record || !beforeFen || !afterFen || !beforeEval || !afterEval) return null;
       const beforeLines = makeEngineLines(beforeEval, beforeFen);
       const afterLines = makeEngineLines(afterEval, afterFen);
@@ -4852,10 +5152,11 @@ function getNodeChain(rootNode, expand = false) {
         }
       };
       parent.children.push(child);
-      // Evaluate Tricky before assigning the ordinary Best/Excellent/Good labels.
-      // Stockfish MultiPV is the tactical test: rank 2 must lose at least 14% EP
-      // for the opponent compared with rank 1 in the resulting position.
-      const trickyDetails = getTrickyMoveDetails({ record, beforeFen, afterFen, beforeLines, afterLines, moveColour, playedUci });
+
+      const trickyDetails = getTrickyMoveDetails({
+        record, previousRecord, beforeFen, afterFen, beforeLines, afterLines,
+        moveColour, playedUci, nullMoveEval, nullMoveAnalysisUnavailable
+      });
       let wintrCategory;
       try {
         wintrCategory = core.classify(child, { includeBrilliant, includeCritical, includeTheory });
@@ -4863,37 +5164,13 @@ function getNodeChain(rootNode, expand = false) {
         return null;
       }
       if (!wintrCategory) return null;
-      // Tricky may replace only ordinary non-error move labels.
-      // Inaccuracy, Mistake, Blunder, Theory, Brilliant and Critical are preserved.
+
+      // Tricky may annotate Best/Excellent/Good/Inaccuracy only. Mistake,
+      // Blunder, Theory, Brilliant and Critical retain their original labels.
       const useTricky = !!trickyDetails?.isTricky
-        && ['best', 'excellent', 'okay'].includes(wintrCategory);
-      let trickyDebugComment = '';
-      if (trickyDetails
-        && trickyDetails.bestMoveUci !== playedUci
-        && Number.isFinite(trickyDetails.epLoss)
-        && trickyDetails.epLoss <= 0.10) {
-        const verdict = useTricky
-          ? 'TRICKY'
-          : trickyDetails.isTricky
-            ? `НЕ TRICKY: сохранена категория ${wintrCategory}`
-            : `НЕ TRICKY: ${trickyDetails.reason}`;
-        const epLossText = `${trickyDetails.epLoss.toFixed(4)} (${(trickyDetails.epLoss * 100).toFixed(2)}%)`;
-        const opponentDropText = Number.isFinite(trickyDetails.opponentEpDrop)
-          ? `${trickyDetails.opponentEpDrop.toFixed(4)} (${(trickyDetails.opponentEpDrop * 100).toFixed(2)}%)`
-          : `недоступно${trickyDetails.multiPV2Available ? '' : ' (MultiPV 2 не получен)'}`;
-        trickyDebugComment = `Tricky debug: epLoss=${epLossText}; bestMove=${trickyDetails.bestMoveSan || trickyDetails.bestMoveUci}; opponentEpDrop=${opponentDropText}; reason=${trickyDetails.reason}; итог=${verdict}`;
-        console.log('[WintrChess Tricky]', {
-          move: record.san || playedUci,
-          bestMove: trickyDetails.bestMoveSan || trickyDetails.bestMoveUci,
-          epLoss: Number(trickyDetails.epLoss.toFixed(4)),
-          opponentEpDrop: trickyDetails.opponentEpDrop === null ? null : Number(trickyDetails.opponentEpDrop.toFixed(4)),
-          multiPV2Available: trickyDetails.multiPV2Available,
-          replySource: trickyDetails.replySource,
-          verdict: useTricky ? 'TRICKY' : verdict,
-          reason: trickyDetails.reason
-        });
-      }
+        && ['best', 'excellent', 'okay', 'inaccuracy'].includes(wintrCategory);
       if (useTricky) wintrCategory = 'tricky';
+
       const uiCategory = WINTR_TO_UI[wintrCategory] || 'Best';
       const definition = MOVE_CATEGORIES[uiCategory];
       const previousLine = beforeLines.find(line => line.index === 1);
@@ -4909,22 +5186,38 @@ function getNodeChain(rootNode, expand = false) {
       const bestAlternativeWin = secondLine ? evalWinPercent(secondLine.evaluation, moveColour) : null;
       const alternativeGap = beforeWin === null || bestAlternativeWin === null ? null : beforeWin - bestAlternativeWin;
       const isBestMove = !!previousLine?.moves?.[0]?.uci && previousLine.moves[0].uci === playedUci;
-      const forcedMateAgainstMover = currentEvaluation?.type === 'mate' && currentEvaluation.value * (moveColour === PieceColour.WHITE ? 1 : -1) < 0;
+      const forcedMateAgainstMover = currentEvaluation?.type === 'mate'
+        && currentEvaluation.value * (moveColour === PieceColour.WHITE ? 1 : -1) < 0;
+      const showTrickyDiagnostics = !!trickyDetails
+        && Number.isFinite(trickyDetails.epLoss)
+        && trickyDetails.epLoss > TRICKY_CONFIG.MIN_EP_LOSS
+        && trickyDetails.epLoss < TRICKY_CONFIG.MAX_EP_LOSS;
+      const trickyDebugComment = showTrickyDiagnostics
+        ? `Tricky: ${trickyDetails.reason}; epLoss=${trickyDetails.epLoss.toFixed(4)}; opponentGap=${Number.isFinite(trickyDetails.opponentEpDrop) ? trickyDetails.opponentEpDrop.toFixed(4) : 'n/a'}; nullDropEP=${Number.isFinite(trickyDetails.nullMoveThreatEP) ? trickyDetails.nullMoveThreatEP.toFixed(4) : 'n/a'}; nullDropCP=${Number.isFinite(trickyDetails.nullMoveThreatCP) ? trickyDetails.nullMoveThreatCP.toFixed(0) : 'n/a'}`
+        : '';
+
       return {
         category: uiCategory, key: definition.key, name: definition.name, badge: definition.badge,
         deltaWin, rawDeltaWin, beforeWin, afterWin, isBestMove, alternativeGap,
         forcedMateAgainstMover,
-        materialSacrifice: false,
+        materialSacrifice: !!trickyDetails?.materialSacrifice,
         materialLoss: 0,
         trickyDebugComment,
-        trickyDebug: trickyDebugComment ? {
+        trickyDebug: showTrickyDiagnostics ? {
+          epBest: trickyDetails.epBest,
+          epPlayed: trickyDetails.epPlayed,
           epLoss: trickyDetails.epLoss,
-          bestMove: trickyDetails.bestMoveSan || trickyDetails.bestMoveUci,
           opponentEpDrop: trickyDetails.opponentEpDrop,
-          multiPV2Available: trickyDetails.multiPV2Available,
+          nullMoveThreatEP: trickyDetails.nullMoveThreatEP,
+          nullMoveThreatCP: trickyDetails.nullMoveThreatCP,
+          materialSacrifice: trickyDetails.materialSacrifice,
+          sacrificeCaptureLossEP: trickyDetails.sacrificeCaptureLossEP,
+          multiPVCount: trickyDetails.multiPVCount,
+          legalReplyCount: trickyDetails.legalReplyCount,
           reason: trickyDetails.reason,
           isTricky: useTricky
         } : null,
+        requiresNullMoveAnalysis: !!trickyDetails?.pendingNullMoveAnalysis,
         wintrCategory, accuracy, opening: core.getOpeningName(afterFen) || null,
         book: wintrCategory === 'theory', bookReason: wintrCategory === 'theory' ? 'wintr-theory' : undefined
       };
@@ -4985,10 +5278,10 @@ function getNodeChain(rootNode, expand = false) {
     }
 
     return Object.assign({}, core, {
-      MOVE_CATEGORIES, classifyMove, summarizeAccuracy, evaluationToWinPercent,
+      MOVE_CATEGORIES, TRICKY_CONFIG, classifyMove, summarizeAccuracy, evaluationToWinPercent,
       normalizeUciEvaluation, findOpeningInHistory, normalizeOpeningFen, makeEngineLines,
-      // Useful diagnostics: true when both MultiPV ranks are grouped at one depth.
-      hasMatchedMultiPV(entry) { const selected = selectDepthGroup(entry); return !!(selected?.group?.[1] && selected?.group?.[2]); }
+      // Tricky requires all three PVs from one matched engine depth.
+      hasMatchedMultiPV(entry) { const selected = selectDepthGroup(entry); return !!(selected?.group?.[1] && selected?.group?.[2] && selected?.group?.[3]); }
     });
   }
 
