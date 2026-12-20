@@ -38,3 +38,26 @@ test('engine queue starts position/go only after readyok enables the engine', ()
   assert.match(startSearch, /!engineReady \|\| !engineMultiPVConfigured/);
   assert.match(startSearch, /postMessage\(`position fen \$\{fen\}`\)[\s\S]*postMessage\(`go depth/);
 });
+
+
+test('MultiPV mode is selected per FEN before position/go and defaults to two lines', () => {
+  const constants = blockBetween('const ENGINE_DEFAULT_MULTI_PV', 'function clearEngineSearchTimeout');
+  assert.match(constants, /ENGINE_DEFAULT_MULTI_PV = 2/);
+  assert.match(constants, /ENGINE_TRICKY_MULTI_PV = 3/);
+
+  const startSearch = blockBetween('function startEngineSearch(fen)', 'function pumpEngineQueue()');
+  assert.match(startSearch, /currentSearchMultiPV = entry\.requestedMultiPV/);
+  assert.match(startSearch, /setoption name MultiPV value \$\{currentSearchMultiPV\}/);
+  assert.match(startSearch, /setoption name MultiPV[\s\S]*position fen \$\{fen\}[\s\S]*go depth/);
+
+  const infoParser = blockBetween("if (line.startsWith('info ') && currentSearchFen)", "if (line.startsWith('bestmove '))");
+  assert.match(infoParser, /multipv <= currentSearchMultiPV/);
+});
+
+test('a requested MPV=3 upgrade is requeued instead of being marked as an engine failure', () => {
+  const bestmove = blockBetween("if (line.startsWith('bestmove '))", "$('newGameBtn').addEventListener");
+  assert.match(bestmove, /entry\.requestedMultiPV > finishedSearchMultiPV/);
+  assert.match(bestmove, /engineQueue\.unshift\(finishedFen\)/);
+  assert.match(bestmove, /status === 'queued'[\s\S]*requestedMultiPV > finishedSearchMultiPV/);
+  assert.match(bestmove, /pendingFens\.has\(finishedFen\)\) batchAnalysis\.pendingFens\.delete\(finishedFen\);[\s\S]*queueReadyClassificationEdges/);
+});

@@ -5,7 +5,7 @@
  * Generated from the WintrChess extracted TypeScript source package.
  * Original source logic and opening database retained; TypeScript types erased.
  * Modified for Desert Chess by wal1k (2026): browser integration and UI
- * adaptation; Missed Win removal; strict MultiPV-3 Tricky classification,
+ * adaptation; Missed Win removal; conditional MultiPV-3 Tricky classification,
  * null-move threat verification, material filters and EP diagnostics.
  * Runtime dependency: chess.js (injected by the host page). Utility helpers
  * are implemented locally in this bundle.
@@ -30,10 +30,21 @@
   const TRICKY_CONFIG = Object.freeze({
     MIN_EP_LOSS: EP_LOSS_THRESHOLDS.EXCELLENT_MAX,
     MAX_EP_LOSS: EP_LOSS_THRESHOLDS.INACCURACY_MAX,
-    MIN_OPP_DIFF_EP: 0.12,        // Best defensive reply must beat PV2 by at least 0.12 EP.
-    NULL_MOVE_THREAT_CP: 150,    // Minimum score drop when the opponent passes.
-    NULL_MOVE_THREAT_EP: 0.15,   // Or the equivalent Expected Points drop.
-    MIN_EP_AFTER_MOVE: 0.35,     // Do not call a move Tricky if it leaves a previously equal/better side below this.
+    MIN_PLAYER_EP: 0.15,              // Reject positions where the mover is already nearly lost.
+    MAX_LOSING_POSITION_CP: 400,      // Also reject if the mover is down by more than 4.00 pawns.
+    MIN_OPP_DIFF_EP: 0.25,            // Strict gap for one-move tactical threats.
+    NARROW_PATH_MIN_EP_LOSS: 0.03,    // Lower bound for multi-ply narrow-path pressure.
+    NARROW_PATH_MAX_EP_LOSS: 0.085,  // Upper bound remains below the Inaccuracy ceiling.
+    NARROW_PATH_MIN_OPP_GAP_EP: 0.15, // Existing best-vs-second threshold.
+    NARROW_PATH_MIN_SECOND_GAP_EP: 0.05, // Second defence is measurably worse, but still close.
+    NARROW_PATH_MIN_FIRST_THIRD_GAP_EP: 0.30, // Third defence collapses versus the best.
+    NARROW_PATH_MIN_THIRD_SECOND_GAP_EP: 0.15, // Third defence also trails the second clearly.
+    MIN_SACRIFICE_CAPTURE_LOSS_EP: 0.12, // A real sacrifice still needs a clearly bad capture.
+    MAX_FLANK_POKE_SAFE_RETREAT_GAP_EP: 0.12, // The safe retreat must stay close to the best reply.
+    MIN_LEGAL_REPLIES: 3,             // One or two legal replies do not create a meaningful choice.
+    NULL_MOVE_THREAT_CP: 150,         // Minimum score drop when the opponent passes.
+    NULL_MOVE_THREAT_EP: 0.15,        // Or the equivalent Expected Points drop.
+    MIN_EP_AFTER_MOVE: 0.35,          // Do not call a move Tricky if it leaves a previously equal/better side below this.
     EQUAL_POSITION_EP: 0.50,
     REQUIRED_OPPONENT_MULTIPV: 3
   });
@@ -4868,7 +4879,7 @@ function getNodeChain(rootNode, expand = false) {
               const escapeEp = escapeLine?.evaluation
                 ? expectedPointsForColour(escapeLine.evaluation, oppositeMoveColour(moveColour)) : null;
               if (Number.isFinite(bestReplyEp) && Number.isFinite(escapeEp)
-                && bestReplyEp - escapeEp <= TRICKY_CONFIG.MIN_OPP_DIFF_EP) return true;
+                && bestReplyEp - escapeEp <= TRICKY_CONFIG.MAX_FLANK_POKE_SAFE_RETREAT_GAP_EP) return true;
             } catch (_) {}
           }
         }
@@ -4883,6 +4894,69 @@ function getNodeChain(rootNode, expand = false) {
       } catch (_) { return false; }
       // A retreat with a newly-created counterattack is not a quiet retreat.
       return getNewlyAttackedEnemyTargets(beforeFen, afterFen, moveColour).length === 0;
+    }
+
+    function doesRetreatNeutralizeAllNewTargets(replyFen, playedTargets, moveColour) {
+      if (!playedTargets.length) return true;
+      try {
+        const board = new chessModule.Chess(replyFen);
+        const originalOpponentSide = colourToFenSide(oppositeMoveColour(moveColour));
+        const moverSide = colourToFenSide(moveColour);
+        for (const target of playedTargets) {
+          const piece = board.get(target.square);
+          // Captured or displaced targets are no longer unresolved threats.
+          if (!piece || piece.color !== originalOpponentSide || piece.type !== target.type) continue;
+          const stillAttacked = board.attackers(target.square, moverSide).length > 0;
+          const stillUnsafe = !core.isPieceSafe(board, {
+            color: originalOpponentSide,
+            square: target.square,
+            type: piece.type
+          });
+          if (stillAttacked && stillUnsafe) return false;
+        }
+        return true;
+      } catch (_) {
+        return false;
+      }
+    }
+
+    function getBestReplyTriviality(afterFen, bestReplyUci, moveColour, playedMoveFacts, playedTargets) {
+      if (!bestReplyUci) return null;
+      const replyFacts = moveFactsFromUci(afterFen, bestReplyUci);
+      const replyFen = getMoveResultFen(afterFen, bestReplyUci);
+      if (!replyFacts || !replyFen) return null;
+      const opponentColour = oppositeMoveColour(moveColour);
+
+      // Exclude a best reply that simply moves an attacked piece to safety,
+      // but only when it also neutralizes every other newly-created target.
+      // This avoids misclassifying a fork where one victim retreats but another
+      // valuable piece remains en prise.
+      if (!replyFacts.captured
+        && isSimpleSafeRetreat(replyFacts, afterFen, replyFen, opponentColour)
+        && doesRetreatNeutralizeAllNewTargets(replyFen, playedTargets, moveColour)) {
+        return 'simple-retreat';
+      }
+
+      if (replyFacts.captured) {
+        // Taking the piece that has just moved is the elementary answer to a
+        // loose-piece attack, not a difficult defensive decision.
+        if (playedMoveFacts?.to && replyFacts.to === playedMoveFacts.to) return 'obvious-exchange';
+
+        // Also recognize an ordinary exchange: the capturing unit is itself
+        // recapturable on the destination square and is adequately defended.
+        try {
+          const board = new chessModule.Chess(replyFen);
+          const capturedUnit = board.get(replyFacts.to);
+          const isRecapturable = board.attackers(replyFacts.to, colourToFenSide(moveColour)).length > 0;
+          const safelyDefended = capturedUnit && core.isPieceSafe(board, {
+            color: colourToFenSide(opponentColour),
+            square: replyFacts.to,
+            type: capturedUnit.type
+          });
+          if (isRecapturable && safelyDefended) return 'obvious-exchange';
+        } catch (_) {}
+      }
+      return null;
     }
 
     function isOrdinaryRecapture(previousRecord, record, moveFacts) {
@@ -4901,14 +4975,28 @@ function getNodeChain(rootNode, expand = false) {
         legalReplyCount = new chessModule.Chess(afterFen).moves().length;
       } catch (_) {}
 
-      if (legalReplyCount === 1) {
-        return { bestEp: null, secondEp: null, opponentEpDrop: null, hasUniqueReply: false, multiPVCount: 0, legalReplyCount, source: 'single-legal-reply' };
+      if (Number.isFinite(legalReplyCount) && legalReplyCount < TRICKY_CONFIG.MIN_LEGAL_REPLIES) {
+        return {
+          bestEp: null,
+          secondEp: null,
+          thirdEp: null,
+          opponentEpDrop: null,
+          opponentEpDrop13: null,
+          opponentEpDrop23: null,
+          hasUniqueReply: false,
+          multiPVCount: afterLines.filter(line => line.evaluation).length,
+          legalReplyCount,
+          source: 'insufficient-legal-replies'
+        };
       }
       if (!bestReply?.evaluation || !secondReply?.evaluation || !thirdReply?.evaluation) {
         return {
           bestEp: null,
           secondEp: null,
+          thirdEp: null,
           opponentEpDrop: null,
+          opponentEpDrop13: null,
+          opponentEpDrop23: null,
           hasUniqueReply: false,
           multiPVCount: afterLines.filter(line => line.evaluation).length,
           legalReplyCount,
@@ -4919,13 +5007,19 @@ function getNodeChain(rootNode, expand = false) {
       const opponentColour = oppositeMoveColour(moveColour);
       const bestEp = expectedPointsForColour(bestReply.evaluation, opponentColour);
       const secondEp = expectedPointsForColour(secondReply.evaluation, opponentColour);
+      const thirdEp = expectedPointsForColour(thirdReply.evaluation, opponentColour);
       const opponentEpDrop = bestEp === null || secondEp === null ? null : bestEp - secondEp;
+      const opponentEpDrop13 = bestEp === null || thirdEp === null ? null : bestEp - thirdEp;
+      const opponentEpDrop23 = secondEp === null || thirdEp === null ? null : secondEp - thirdEp;
       return {
         bestEp,
         secondEp,
+        thirdEp,
         opponentEpDrop,
+        opponentEpDrop13,
+        opponentEpDrop23,
         hasUniqueReply: legalReplyCount !== null
-          && legalReplyCount > 1
+          && legalReplyCount >= TRICKY_CONFIG.MIN_LEGAL_REPLIES
           && Number.isFinite(opponentEpDrop)
           && opponentEpDrop >= TRICKY_CONFIG.MIN_OPP_DIFF_EP,
         multiPVCount: 3,
@@ -4961,7 +5055,7 @@ function getNodeChain(rootNode, expand = false) {
         const captureEp = expectedPointsForColour(captureLine.evaluation, oppositeMoveColour(moveColour));
         const captureLossEP = captureEp === null ? null : replyInfo.bestEp - captureEp;
         return {
-          isSacrifice: Number.isFinite(captureLossEP) && captureLossEP >= TRICKY_CONFIG.MIN_OPP_DIFF_EP,
+          isSacrifice: Number.isFinite(captureLossEP) && captureLossEP >= TRICKY_CONFIG.MIN_SACRIFICE_CAPTURE_LOSS_EP,
           captureLossEP
         };
       } catch (_) {
@@ -5006,7 +5100,8 @@ function getNodeChain(rootNode, expand = false) {
 
     function getTrickyMoveDetails({
       record, previousRecord, beforeFen, afterFen, beforeLines, afterLines,
-      moveColour, playedUci, nullMoveEval, nullMoveAnalysisUnavailable = false
+      moveColour, playedUci, nullMoveEval, nullMoveAnalysisUnavailable = false,
+      afterAnalysisMultiPV = 2
     }) {
       const bestLine = beforeLines.find(line => line.index === 1);
       const playedLine = afterLines.find(line => line.index === 1);
@@ -5017,12 +5112,15 @@ function getNodeChain(rootNode, expand = false) {
       const epBest = expectedPointsForColour(bestLine.evaluation, moveColour);
       const epPlayed = expectedPointsForColour(playedLine.evaluation, moveColour);
       const epLoss = epBest === null || epPlayed === null ? null : epBest - epPlayed;
+      const cpBeforeForMover = centipawnsForColour(bestLine.evaluation, moveColour);
+      const cpAfterForMover = centipawnsForColour(playedLine.evaluation, moveColour);
       const replyInfo = getOpponentReplyInfo(afterFen, afterLines, moveColour);
       const playedMoveFacts = moveFactsFromRecord(beforeFen, record);
       const playedTargets = getNewlyAttackedEnemyTargets(beforeFen, afterFen, moveColour);
       const bestReplyUci = afterLines.find(line => line.index === 1)?.moves?.[0]?.uci || '';
       const afterBoard = new chessModule.Chess(afterFen);
       const isCheck = afterBoard.isCheck();
+      const isCapture = !!(playedMoveFacts?.captured || record?.captured);
       const simpleFlankPawnPoke = isSimpleFlankPawnPoke(record, beforeFen, afterFen, moveColour, afterLines);
       const simpleRetreat = isSimpleSafeRetreat(record, beforeFen, afterFen, moveColour);
       // A recapture is a hard exclusion only when it creates no new tactical target.
@@ -5035,10 +5133,17 @@ function getNodeChain(rootNode, expand = false) {
       const details = (isTricky, reason, extra = {}) => ({
         isTricky,
         pendingNullMoveAnalysis: false,
+        pendingMultiPV3Analysis: false,
         epBest,
         epPlayed,
         epLoss,
+        playerEpBefore: epBest,
+        playerEpAfter: epPlayed,
+        playerCpBefore: cpBeforeForMover,
+        playerCpAfter: cpAfterForMover,
         opponentEpDrop: replyInfo.opponentEpDrop,
+        opponentEpDrop13: replyInfo.opponentEpDrop13,
+        opponentEpDrop23: replyInfo.opponentEpDrop23,
         bestMoveUci,
         bestMoveSan: sanForUci(beforeFen, bestMoveUci),
         bestReplyUci,
@@ -5055,15 +5160,32 @@ function getNodeChain(rootNode, expand = false) {
         ...extra
       });
 
+      // Global evaluation filter: Tricky is reserved for moves played while the
+      // mover still has a realistic position. Check both the pre-move best
+      // evaluation and the post-move played evaluation, from the mover's POV.
+      // Either a sub-0.15 EP score or a deficit strictly greater than 400 cp
+      // rejects the move, including desperate checks and speculative sacrifices.
+      const isMoverAlreadyLost = [epBest, epPlayed].some(value =>
+        Number.isFinite(value) && value < TRICKY_CONFIG.MIN_PLAYER_EP)
+        || [cpBeforeForMover, cpAfterForMover].some(value =>
+          Number.isFinite(value) && value < -TRICKY_CONFIG.MAX_LOSING_POSITION_CP);
+      if (isMoverAlreadyLost) return details(false, 'mover-already-lost-before-or-after-move');
+
       // Hard filters: these patterns are not tactical traps, regardless of later scores.
       if (isBestMove) return details(false, 'played-best-move');
       if (simpleFlankPawnPoke) return details(false, 'excluded-safe-flank-pawn-push');
       if (ordinaryRecapture) return details(false, 'excluded-ordinary-recapture');
       if (simpleRetreat) return details(false, 'excluded-simple-retreat');
 
-      // The EP interval is open at both ends: above the Excellent ceiling
-      // (0.045) and below the Mistake floor (0.12). It spans Good + Inaccuracy.
-      if (!Number.isFinite(epLoss) || !(epLoss > TRICKY_CONFIG.MIN_EP_LOSS && epLoss < TRICKY_CONFIG.MAX_EP_LOSS)) {
+      // Two eligible corridors are supported: the original Good/Inaccuracy
+      // corridor and the narrower lower-risk corridor used by narrow-path-pressure.
+      // MultiPV=3 must therefore also be requested for candidates in 0.03..0.045.
+      const inStandardEpCorridor = Number.isFinite(epLoss)
+        && epLoss > TRICKY_CONFIG.MIN_EP_LOSS && epLoss < TRICKY_CONFIG.MAX_EP_LOSS;
+      const inNarrowPathEpCorridor = Number.isFinite(epLoss)
+        && epLoss > TRICKY_CONFIG.NARROW_PATH_MIN_EP_LOSS
+        && epLoss < TRICKY_CONFIG.NARROW_PATH_MAX_EP_LOSS;
+      if (!inStandardEpCorridor && !inNarrowPathEpCorridor) {
         return details(false, 'outside-ep-loss-corridor');
       }
 
@@ -5073,25 +5195,111 @@ function getNodeChain(rootNode, expand = false) {
         return details(false, 'position-too-poor-after-move');
       }
 
-      // An opponent must have a real choice, with at least three engine PVs and
-      // a 12-point EP gap between the best and second-best defensive replies.
-      if (replyInfo.legalReplyCount === 1) return details(false, 'opponent-has-only-one-legal-reply');
-      if (!replyInfo.hasUniqueReply) return details(false, 'no-unique-opponent-defense');
+      // Fewer than three legal replies do not provide a meaningful choice;
+      // in particular, checks with only one or two escapes must not pass by
+      // benefiting from an artificially large best-vs-second EP gap.
+      if (Number.isFinite(replyInfo.legalReplyCount)
+        && replyInfo.legalReplyCount < TRICKY_CONFIG.MIN_LEGAL_REPLIES) {
+        return details(false, 'opponent-has-too-few-legal-replies');
+      }
+
+      // The first pass is deliberately MultiPV=2. Only a move inside the EP
+      // corridor and past the hard/position filters requests a targeted MPV=3
+      // re-search of this after-move FEN. Once MPV=3 has been searched, a
+      // missing third legal PV is a real negative result, not a reason to loop.
+      const hasThirdReplyPV = afterLines.some(line => line.index === TRICKY_CONFIG.REQUIRED_OPPONENT_MULTIPV);
+      if (!hasThirdReplyPV && afterAnalysisMultiPV < TRICKY_CONFIG.REQUIRED_OPPONENT_MULTIPV) {
+        return details(false, 'multipv3-analysis-required', { pendingMultiPV3Analysis: true });
+      }
+
+      // Keep the strict 0.25 EP gate for ordinary one-move tactical threats,
+      // but do not apply it yet: narrow-path-pressure has its own 0.15 EP gate.
+      // Both paths require three PVs and at least three legal replies.
+      const hasStrictOpponentGap = Number.isFinite(replyInfo.opponentEpDrop)
+        && replyInfo.opponentEpDrop >= TRICKY_CONFIG.MIN_OPP_DIFF_EP;
+      const hasNarrowPathOpponentGap = Number.isFinite(replyInfo.opponentEpDrop)
+        && replyInfo.opponentEpDrop >= TRICKY_CONFIG.NARROW_PATH_MIN_OPP_GAP_EP;
+      // Alternative three-line shape: the second defence remains close to
+      // the best, but is measurably worse; the third PV collapses versus both.
+      const hasThirdReplyCollapse = Number.isFinite(replyInfo.opponentEpDrop)
+        && replyInfo.opponentEpDrop >= TRICKY_CONFIG.NARROW_PATH_MIN_SECOND_GAP_EP
+        && replyInfo.opponentEpDrop < TRICKY_CONFIG.NARROW_PATH_MIN_OPP_GAP_EP
+        && Number.isFinite(replyInfo.opponentEpDrop13)
+        && replyInfo.opponentEpDrop13 >= TRICKY_CONFIG.NARROW_PATH_MIN_FIRST_THIRD_GAP_EP
+        && Number.isFinite(replyInfo.opponentEpDrop23)
+        && replyInfo.opponentEpDrop23 >= TRICKY_CONFIG.NARROW_PATH_MIN_THIRD_SECOND_GAP_EP;
+      const hasAnyNarrowPathShape = hasNarrowPathOpponentGap || hasThirdReplyCollapse;
+      if (!hasStrictOpponentGap && !hasAnyNarrowPathShape) {
+        return details(false, 'no-unique-opponent-defense');
+      }
 
       // A duplicated tactical target is not a new idea, even when the played
       // move also leaves a piece en prise. Apply this test to sacrifices too.
       if (playedTargets.length && duplicateThreat) return details(false, 'duplicates-best-move-threat');
 
+      // Checking captures remain a hard exclusion for every Tricky route,
+      // including a capture that might otherwise resemble a material sacrifice.
+      if (isCheck && isCapture) return details(false, 'excluded-capturing-check');
+
       // A hanging piece qualifies only when Stockfish explicitly shows that
       // taking it loses at least 0.12 EP compared with the best reply.
       if (sacrificeInfo.isSacrifice) {
-        return details(true, 'material-sacrifice-with-losing-capture');
+        if (hasStrictOpponentGap) return details(true, 'material-sacrifice-with-losing-capture');
+        return details(false, 'sacrifice-below-strict-opponent-gap');
       }
 
-      // A check cannot be passed in a legal position. A non-trivial check that
-      // passed the unique-defense test is treated as a forcing tactical motif;
-      // ordinary checks have already failed that test above.
-      if (isCheck) return details(true, 'non-trivial-forcing-check');
+      // A checking move is only eligible after the same obvious-reply filters;
+      // captures with check and checks with fewer than three legal replies stay out.
+      if (isCheck) {
+        if (!Number.isFinite(replyInfo.legalReplyCount)
+          || replyInfo.legalReplyCount < TRICKY_CONFIG.MIN_LEGAL_REPLIES) {
+          return details(false, 'excluded-forced-check-too-few-replies');
+        }
+        if (hasAnyNarrowPathShape && inNarrowPathEpCorridor) {
+          return details(true, 'narrow-path-pressure', { narrowPathPressure: true, thirdReplyCollapse: hasThirdReplyCollapse });
+        }
+        if (hasStrictOpponentGap) return details(true, 'non-trivial-forcing-check');
+        return details(false, 'no-unique-opponent-defense');
+      }
+
+      // For non-check ideas, do not call a basic retreat or exchange a trap.
+      // This uses the best reply's UCI move plus board legality/attack maps; a
+      // retreat is only rejected when it neutralizes all newly-created targets.
+      const trivialBestReply = getBestReplyTriviality(
+        afterFen, bestReplyUci, moveColour, playedMoveFacts, playedTargets
+      );
+      if (trivialBestReply === 'simple-retreat') {
+        return details(false, 'excluded-trivial-best-reply-simple-retreat');
+      }
+      if (trivialBestReply === 'obvious-exchange') {
+        return details(false, 'excluded-trivial-best-reply-obvious-exchange');
+      }
+
+      // Narrow-path pressure is a separate route that does not depend on a
+      // null-move score. It is intentionally limited to non-captures and to
+      // moves that create a new attacked target or a non-trivial (3+ reply)
+      // check. The best defence must not be a simple retreat/exchange (filtered
+      // above), and the opponent still needs at least one clearly superior
+      // continuation (0.15 EP gap) while other PVs are materially worse.
+      const narrowPathEligible = inNarrowPathEpCorridor
+        && hasAnyNarrowPathShape
+        && !isCapture
+        && !sacrificeInfo.isSacrifice
+        && (!isCheck || (Number.isFinite(replyInfo.legalReplyCount)
+          && replyInfo.legalReplyCount >= TRICKY_CONFIG.MIN_LEGAL_REPLIES))
+        && (playedTargets.length > 0 || isCheck);
+      if (narrowPathEligible && !duplicateThreat) {
+        return details(true, 'narrow-path-pressure', {
+          narrowPathPressure: true,
+          nullMoveThreatEP: null,
+          nullMoveThreatCP: null,
+          thirdReplyCollapse: hasThirdReplyCollapse
+        });
+      }
+
+      // The original null-move route remains stricter: it requires the 0.25 EP
+      // opponent gap and independent null-move confirmation.
+      if (!hasStrictOpponentGap) return details(false, 'opponent-gap-below-null-threat-threshold');
 
       // A non-check tactical idea must be either a newly-created attack or a
       // forced mate in 1-3 after a null move. The latter is verified by the
@@ -5155,7 +5363,8 @@ function getNodeChain(rootNode, expand = false) {
 
       const trickyDetails = getTrickyMoveDetails({
         record, previousRecord, beforeFen, afterFen, beforeLines, afterLines,
-        moveColour, playedUci, nullMoveEval, nullMoveAnalysisUnavailable
+        moveColour, playedUci, nullMoveEval, nullMoveAnalysisUnavailable,
+        afterAnalysisMultiPV: Number(afterEval.analyzedMultiPV || 2)
       });
       let wintrCategory;
       try {
@@ -5190,10 +5399,10 @@ function getNodeChain(rootNode, expand = false) {
         && currentEvaluation.value * (moveColour === PieceColour.WHITE ? 1 : -1) < 0;
       const showTrickyDiagnostics = !!trickyDetails
         && Number.isFinite(trickyDetails.epLoss)
-        && trickyDetails.epLoss > TRICKY_CONFIG.MIN_EP_LOSS
+        && trickyDetails.epLoss > TRICKY_CONFIG.NARROW_PATH_MIN_EP_LOSS
         && trickyDetails.epLoss < TRICKY_CONFIG.MAX_EP_LOSS;
       const trickyDebugComment = showTrickyDiagnostics
-        ? `Tricky: ${trickyDetails.reason}; epLoss=${trickyDetails.epLoss.toFixed(4)}; opponentGap=${Number.isFinite(trickyDetails.opponentEpDrop) ? trickyDetails.opponentEpDrop.toFixed(4) : 'n/a'}; nullDropEP=${Number.isFinite(trickyDetails.nullMoveThreatEP) ? trickyDetails.nullMoveThreatEP.toFixed(4) : 'n/a'}; nullDropCP=${Number.isFinite(trickyDetails.nullMoveThreatCP) ? trickyDetails.nullMoveThreatCP.toFixed(0) : 'n/a'}`
+        ? `Tricky: ${trickyDetails.reason}; epLoss=${trickyDetails.epLoss.toFixed(4)}; opponentGap12=${Number.isFinite(trickyDetails.opponentEpDrop) ? trickyDetails.opponentEpDrop.toFixed(4) : 'n/a'}; opponentGap13=${Number.isFinite(trickyDetails.opponentEpDrop13) ? trickyDetails.opponentEpDrop13.toFixed(4) : 'n/a'}; opponentGap23=${Number.isFinite(trickyDetails.opponentEpDrop23) ? trickyDetails.opponentEpDrop23.toFixed(4) : 'n/a'}; nullDropEP=${Number.isFinite(trickyDetails.nullMoveThreatEP) ? trickyDetails.nullMoveThreatEP.toFixed(4) : 'n/a'}; nullDropCP=${Number.isFinite(trickyDetails.nullMoveThreatCP) ? trickyDetails.nullMoveThreatCP.toFixed(0) : 'n/a'}`
         : '';
 
       return {
@@ -5207,7 +5416,13 @@ function getNodeChain(rootNode, expand = false) {
           epBest: trickyDetails.epBest,
           epPlayed: trickyDetails.epPlayed,
           epLoss: trickyDetails.epLoss,
+          playerEpBefore: trickyDetails.playerEpBefore,
+          playerEpAfter: trickyDetails.playerEpAfter,
+          playerCpBefore: trickyDetails.playerCpBefore,
+          playerCpAfter: trickyDetails.playerCpAfter,
           opponentEpDrop: trickyDetails.opponentEpDrop,
+          opponentEpDrop13: trickyDetails.opponentEpDrop13,
+          opponentEpDrop23: trickyDetails.opponentEpDrop23,
           nullMoveThreatEP: trickyDetails.nullMoveThreatEP,
           nullMoveThreatCP: trickyDetails.nullMoveThreatCP,
           materialSacrifice: trickyDetails.materialSacrifice,
@@ -5218,6 +5433,7 @@ function getNodeChain(rootNode, expand = false) {
           isTricky: useTricky
         } : null,
         requiresNullMoveAnalysis: !!trickyDetails?.pendingNullMoveAnalysis,
+        requiresMultiPV3Analysis: !!trickyDetails?.pendingMultiPV3Analysis,
         wintrCategory, accuracy, opening: core.getOpeningName(afterFen) || null,
         book: wintrCategory === 'theory', bookReason: wintrCategory === 'theory' ? 'wintr-theory' : undefined
       };

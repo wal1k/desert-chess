@@ -526,8 +526,17 @@
         nullMoveAnalysisUnavailable,
       });
 
-      // Only tactical candidates that passed the EP, MultiPV and hard-filter
-      // checks enqueue the extra null-move position. Ordinary moves incur no
+      // Only moves inside the EP corridor and past the preliminary filters
+      // trigger a targeted MultiPV=3 re-search of their after-move position.
+      // All other positions keep their cheaper MultiPV=2 evaluation.
+      if (mark?.requiresMultiPV3Analysis) {
+        if (batchAnalysis) batchAnalysis.pendingFens.add(job.afterFen);
+        enqueueAnalysis(job.afterFen, true, 3);
+        return;
+      }
+
+      // Only tactical candidates confirmed by the three-line defence check
+      // enqueue the extra null-move position. Ordinary moves incur no
       // additional Stockfish search.
       if (mark?.requiresNullMoveAnalysis && nullMoveFen && !nullMoveAnalysisUnavailable) {
         registerNullMoveClassificationEdge(job, nullMoveFen);
@@ -1301,8 +1310,10 @@
       }
     }
 
-    // Stockfish 19 analyzes positions in a single worker with MultiPV 3.
-    // The FEN cache is shared by live analysis and the full-line batch analysis.
+    // Stockfish 19 uses MultiPV 2 for ordinary position analysis. A targeted
+    // MultiPV 3 re-search is requested only when a played move enters the
+    // Tricky EP corridor and passes the preliminary filters. The FEN cache is
+    // shared by live analysis and the full-line batch analysis.
     // The threaded build is used only when Cross-Origin Isolation is available.
     let engineSupportsMultiThread = false;
     let engineWorker = null;
@@ -1319,7 +1330,10 @@
     let analysisEpoch = 0;
     const analysisCache = new Map();
     const engineQueue = [];
-    const ENGINE_MULTI_PV = 3;
+    const ENGINE_DEFAULT_MULTI_PV = 2;
+    const ENGINE_TRICKY_MULTI_PV = 3;
+    let engineConfiguredMultiPV = null;
+    let currentSearchMultiPV = ENGINE_DEFAULT_MULTI_PV;
     const ANALYSIS_DEPTH = 16;
     const ANALYSIS_TIMEOUT_MS = 2500;
 
@@ -1370,6 +1384,8 @@
           bestSan: '',
           multiPV: { 1: null, 2: null, 3: null },
           multiPVByDepth: new Map(),
+          requestedMultiPV: ENGINE_DEFAULT_MULTI_PV,
+          analyzedMultiPV: 0,
           complete: false,
           status: 'queued',
         };
@@ -1492,6 +1508,7 @@
       engineStopReason = null;
       engineReady = false;
       engineMultiPVConfigured = false;
+      engineConfiguredMultiPV = null;
       engineUciInitialized = false;
       engineWorker = null;
       currentSearchFen = null;
@@ -1513,6 +1530,7 @@
       if (engineWorker) return true;
       try {
         engineMultiPVConfigured = false;
+        engineConfiguredMultiPV = null;
         engineUciInitialized = false;
         const supportsMultiThread = window.crossOriginIsolated
           && typeof SharedArrayBuffer !== 'undefined';
@@ -1542,6 +1560,12 @@
       engineStopReason = null;
       currentSearchFen = fen;
       currentSearchEpoch = analysisEpoch;
+      currentSearchMultiPV = entry.requestedMultiPV >= ENGINE_TRICKY_MULTI_PV
+        ? ENGINE_TRICKY_MULTI_PV : ENGINE_DEFAULT_MULTI_PV;
+      if (engineConfiguredMultiPV !== currentSearchMultiPV) {
+        engineWorker.postMessage(`setoption name MultiPV value ${currentSearchMultiPV}`);
+        engineConfiguredMultiPV = currentSearchMultiPV;
+      }
       // A restarted search (after navigation or a batch-priority stop) must
       // not mix old partial MultiPV lines with the new search.
       entry.scoreCp = null;
@@ -1576,13 +1600,26 @@
       }
     }
 
-    function enqueueAnalysis(fen, priority = false) {
+    function enqueueAnalysis(fen, priority = false, requiredMultiPV = ENGINE_DEFAULT_MULTI_PV) {
       if (!fen) return;
       const entry = getAnalysisEntry(fen);
-      if (entry.complete || (engineBusy && currentSearchFen === fen) || engineQueue.includes(fen)) return;
+      // A FEN can be upgraded from the default two-line analysis to three
+      // lines, but never downgraded if another candidate already upgraded it.
+      entry.requestedMultiPV = Math.max(
+        entry.requestedMultiPV || ENGINE_DEFAULT_MULTI_PV,
+        requiredMultiPV >= ENGINE_TRICKY_MULTI_PV ? ENGINE_TRICKY_MULTI_PV : ENGINE_DEFAULT_MULTI_PV
+      );
+      if (entry.complete && entry.analyzedMultiPV >= entry.requestedMultiPV) return;
+      if (entry.complete) entry.complete = false;
       entry.status = 'queued';
-      if (priority) engineQueue.unshift(fen);
-      else engineQueue.push(fen);
+      // If this FEN is currently being searched with two lines, its requested
+      // mode is upgraded in-place; bestmove handling will enqueue the follow-up
+      // three-line search without treating the interrupted pass as a failure.
+      if (engineBusy && currentSearchFen === fen) return;
+      if (!engineQueue.includes(fen)) {
+        if (priority) engineQueue.unshift(fen);
+        else engineQueue.push(fen);
+      }
       if (!ensureEngineWorker()) return;
       pumpEngineQueue();
     }
@@ -2228,9 +2265,10 @@
           engineWorker.postMessage(`setoption name Threads value ${threads}`);
         }
 
-        // Apply the same memory and three-line MultiPV settings in both engine builds.
+        // Both engine builds start with the cheaper two-line default.
         engineWorker.postMessage('setoption name Hash value 32');
-        engineWorker.postMessage(`setoption name MultiPV value ${ENGINE_MULTI_PV}`);
+        engineWorker.postMessage(`setoption name MultiPV value ${ENGINE_DEFAULT_MULTI_PV}`);
+        engineConfiguredMultiPV = ENGINE_DEFAULT_MULTI_PV;
         if (engineRestartPending) {
           engineRestartPending = false;
           engineWorker.postMessage('ucinewgame');
@@ -2259,11 +2297,12 @@
         const mateMatch = line.match(/\bscore mate (-?\d+)/);
         const pvMatch = line.match(/\bpv\s+([a-h][1-8][a-h][1-8][qrbn]?)/);
         const depth = depthMatch ? Number(depthMatch[1]) : 0;
-        // UCI omits the multipv token for a single-PV engine; with MultiPV=3,
-        // Stockfish emits an explicit multipv rank for each scored PV line.
+        // UCI omits the multipv token for a single-PV engine; with the active
+        // per-search MultiPV setting, Stockfish emits scored lines up to rank 2
+        // or rank 3 for a Tricky candidate re-search.
         const multipv = multipvMatch ? Number(multipvMatch[1]) : 1;
 
-        if (currentSearchEpoch === analysisEpoch && (multipv >= 1 && multipv <= ENGINE_MULTI_PV) && depth > 0 && (cpMatch || mateMatch)) {
+        if (currentSearchEpoch === analysisEpoch && (multipv >= 1 && multipv <= currentSearchMultiPV) && depth > 0 && (cpMatch || mateMatch)) {
           const entry = getAnalysisEntry(currentSearchFen);
           const existing = entry.multiPV[multipv];
           if (!existing || depth >= existing.depth) {
@@ -2306,6 +2345,7 @@
         const best = line.split(/\s+/)[1] || '';
         const finishedFen = currentSearchFen;
         const finishedEpoch = currentSearchEpoch;
+        const finishedSearchMultiPV = currentSearchMultiPV;
         const wasStopped = stopRequested;
         const wasTimedOut = engineStopReason === 'timeout';
         if (finishedFen && finishedEpoch === analysisEpoch) {
@@ -2335,12 +2375,20 @@
           // emitted a score; deliberate hand-off stops remain partial so that
           // a still-needed FEN can be analyzed again from the queue.
           entry.complete = (!wasStopped || wasTimedOut) && (entry.scoreCp !== null || entry.mate !== null);
+          entry.analyzedMultiPV = finishedSearchMultiPV;
           entry.status = entry.complete ? 'complete' : wasStopped ? 'partial' : 'error';
           if (entry.complete && !entry.multiPV[1]) {
             entry.multiPV[1] = { scoreCp: entry.scoreCp, mate: entry.mate, depth: entry.depth, bestMove: entry.bestMove };
             const terminalGroup = entry.multiPVByDepth.get(entry.depth) || {};
             terminalGroup[1] = entry.multiPV[1];
             entry.multiPVByDepth.set(entry.depth, terminalGroup);
+          }
+          // If a classifier requested MPV=3 while this FEN's MPV=2 search was
+          // still running, keep the position pending and run the upgraded pass.
+          if (entry.complete && entry.requestedMultiPV > finishedSearchMultiPV) {
+            entry.complete = false;
+            entry.status = 'queued';
+            if (!engineQueue.includes(finishedFen)) engineQueue.unshift(finishedFen);
           }
         }
 
@@ -2351,8 +2399,13 @@
 
         if (finishedEpoch === analysisEpoch) {
           if (finishedFen && getAnalysisEntry(finishedFen).complete) {
-            queueReadyClassificationEdges(finishedFen);
+            // Remove this completed pass before classification: it may
+            // immediately re-add the same FEN as a pending MPV=3 upgrade.
             if (batchAnalysis?.pendingFens.has(finishedFen)) batchAnalysis.pendingFens.delete(finishedFen);
+            queueReadyClassificationEdges(finishedFen);
+          } else if (finishedFen && getAnalysisEntry(finishedFen).status === 'queued'
+            && getAnalysisEntry(finishedFen).requestedMultiPV > finishedSearchMultiPV) {
+            // A requested MPV upgrade is expected work, not a failed search.
           } else if (finishedFen && (!wasStopped || wasTimedOut)) {
             const nullMoveJobs = (classificationEdgesByFen.get(finishedFen) || [])
               .filter(job => job.nullMoveFen === finishedFen);
