@@ -1,4 +1,13 @@
+import { t, getPieceName } from './languagechange.js';
+
 const FILES = 'abcdefgh';
+
+function localizedError(key, params = {}) {
+  const error = new Error(t(key, params));
+  error.translationKey = key;
+  error.translationParams = params;
+  return error;
+}
 const START_FEN = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1';
 const PIECES = ['p', 'n', 'b', 'r', 'q', 'k'];
 
@@ -77,15 +86,15 @@ export function stateFromFen(Chess, fen) {
 
 export function validateEditorFen(Chess, fen) {
   const source = String(fen || '').trim();
-  if (!source) throw new Error('FEN пустая.');
+  if (!source) throw localizedError('editor.error.fenEmpty');
 
   // The default chess.js constructor performs strict six-field FEN validation.
   const chess = new Chess(source);
   const state = stateFromFen(Chess, source);
   const sourceFields = source.split(/\s+/);
-  if (sourceFields.length !== 6) throw new Error('FEN должна содержать ровно шесть полей.');
+  if (sourceFields.length !== 6) throw localizedError('editor.error.fenFields');
   if (sourceFields[3] !== state.enPassant) {
-    throw new Error('Поле en passant не соответствует стороне хода или расположению пешки.');
+    throw localizedError('editor.error.enPassant');
   }
 
   const has = (square, color, type) => {
@@ -100,7 +109,7 @@ export function validateEditorFen(Chess, fen) {
   ];
   for (const [right, valid] of validCastling) {
     if (sourceFields[2].includes(right) && !valid) {
-      throw new Error(`Право рокировки ${right} указано без короля или ладьи на исходном поле.`);
+      throw localizedError('editor.error.castling', { right });
     }
   }
 
@@ -435,7 +444,7 @@ export class PositionEditor {
   loadFen(fen) {
     const source = String(fen || '').trim();
     if (!source) {
-      this.setError('Вставьте FEN позиции.');
+      this.setError(t('editor.error.fenRequired'), 'editor.error.fenRequired');
       this.elements.fenInput.focus?.();
       return false;
     }
@@ -450,7 +459,9 @@ export class PositionEditor {
       return true;
     } catch (error) {
       console.error('[PositionEditor] Ошибка загрузки FEN:', { fen: source, error });
-      this.setError(`Не удалось загрузить FEN: ${error instanceof Error ? error.message : 'проверьте формат позиции.'}`);
+      const key = error?.translationKey || 'editor.error.fenInvalid';
+      const params = error?.translationParams || {};
+      this.setError(t(key, params), key, params);
       this.elements.fenInput.focus?.();
       return false;
     }
@@ -506,7 +517,9 @@ export class PositionEditor {
         cell.className = `square ${(file + rank) % 2 ? 'light' : 'dark'}`;
         cell.dataset.square = square;
         cell.setAttribute('role', 'gridcell');
-        cell.setAttribute('aria-label', `${square}${piece ? `, ${piece.color === 'w' ? 'белая' : 'чёрная'} ${piece.type}` : ''}`);
+        cell.setAttribute('aria-label', piece
+          ? t('piece.squareLabel', { square, piece: getPieceName(piece.color, piece.type) })
+          : square);
 
         if (piece) {
           const image = document.createElement('img');
@@ -535,7 +548,7 @@ export class PositionEditor {
   }
 
   renderControls() {
-    this.elements.turn.textContent = this.state.turn === 'w' ? 'Ход белых' : 'Ход чёрных';
+    this.elements.turn.textContent = this.state.turn === 'w' ? t('editor.turn.white') : t('editor.turn.black');
     this.elements.whiteCastling.checked = this.state.castling.w.k || this.state.castling.w.q;
     this.elements.blackCastling.checked = this.state.castling.b.k || this.state.castling.b.q;
     this.elements.undo.disabled = this.historyIndex <= 0;
@@ -559,16 +572,24 @@ export class PositionEditor {
     this.setError('');
   }
 
-  setError(message) {
+  setError(message, translationKey = null, params = {}) {
+    this.errorKey = translationKey;
+    this.errorParams = params;
     this.elements.error.textContent = message;
+  }
+
+  refreshLanguage() {
+    this.renderBoard();
+    this.renderControls();
+    if (this.errorKey) this.elements.error.textContent = t(this.errorKey, this.errorParams || {});
   }
 
   apply() {
     this.clearError();
     if (countKings(this.state, 'w') !== 1 || countKings(this.state, 'b') !== 1) {
-      const error = new Error('Для применения позиции разместите на доске ровно по одному белому и чёрному королю.');
+      const error = localizedError('editor.error.kingCount');
       console.error('[PositionEditor] Ошибка валидации FEN:', { fen: serializeFen(this.state), error });
-      this.setError(error.message);
+      this.setError(t('editor.error.kingCount'), 'editor.error.kingCount');
       return false;
     }
 
@@ -578,11 +599,15 @@ export class PositionEditor {
       const validatedFen = validateEditorFen(this.Chess, fen);
       const accepted = this.onApply(validatedFen);
       if (accepted) this.close();
-      else if (!this.elements.error.textContent) this.setError('Не удалось применить эту позицию.');
+      else if (!this.elements.error.textContent) {
+        this.setError(t('editor.error.apply'), 'editor.error.apply');
+      }
       return Boolean(accepted);
     } catch (error) {
       console.error('[PositionEditor] Ошибка валидации/применения FEN:', { fen, error });
-      this.setError(error instanceof Error ? error.message : 'Не удалось применить эту позицию.');
+      const key = error?.translationKey || 'editor.error.apply';
+      const params = error?.translationParams || {};
+      this.setError(t(key, params), key, params);
       return false;
     }
   }

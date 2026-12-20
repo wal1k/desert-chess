@@ -1,8 +1,10 @@
+import { t } from './languagechange.js';
+
 // Lightweight PGN main-line parser used by the local chess.js build.
 // Supports tag pairs, comments, NAGs, move numbers, results and nested variations.
 export function parse(pgn) {
   if (typeof pgn !== 'string' || !pgn.trim()) {
-    throw new Error('Вставьте текст партии в формате PGN.');
+    throw new Error(t('import.error.required'));
   }
 
   const headers = {};

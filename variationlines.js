@@ -1,3 +1,5 @@
+import { t } from './languagechange.js';
+
 /**
  * Хранилище основной партии и альтернативных продолжений.
  *
@@ -106,7 +108,7 @@ export class VariationLines {
   addMove(record, cursor) {
     const activeLine = this.getActiveLine();
     if (!Number.isInteger(cursor) || cursor < 0 || cursor > activeLine.length) {
-      throw new RangeError('Курсор находится за пределами текущей линии.');
+      throw new RangeError(t('variation.cursorOutOfBounds'));
     }
 
     if (cursor < activeLine.length && sameMove(activeLine[cursor], record)) {

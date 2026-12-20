@@ -62,6 +62,9 @@
   .button-primary { background: #e77d32; color: #160d08; border-color: #e77d32; }
   .button-primary:hover:not(:disabled) { background: #f1934e; border-color: #f1934e; }
   .button-quiet { background: transparent; }
+  .language-toggle { min-width: 54px; padding-inline: 9px; gap: 6px; }
+  .language-toggle svg { width: 17px; height: 17px; }
+  .language-toggle span { min-width: 18px; font-size: 10px; font-weight: 800; letter-spacing: .04em; }
   .button svg { width: 15px; height: 15px; flex: 0 0 auto; }
   .page { width: min(1300px, calc(100% - 36px)); margin: 0 auto; padding: 28px 0 36px; }
   .workspace { display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(300px, .78fr); align-items: start; gap: 18px; }
