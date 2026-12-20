@@ -27,6 +27,28 @@ function copyState(state) {
   };
 }
 
+export function isValidEnPassantSquare(state, square = state.enPassant) {
+  if (!square || square === '-') return true;
+  if (!/^[a-h][36]$/.test(square)) return false;
+
+  // White can capture only on rank 6 after a black e.p. push; black only on
+  // rank 3 after a white e.p. push. Also verify the pushed pawn is present,
+  // its source square is empty, and the target square itself is empty.
+  const expectedTargetRank = state.turn === 'w' ? '6' : '3';
+  if (square[1] !== expectedTargetRank) return false;
+
+  const file = square[0];
+  const pawnSquare = `${file}${state.turn === 'w' ? '5' : '4'}`;
+  const originSquare = `${file}${state.turn === 'w' ? '7' : '2'}`;
+  const expectedPawnColor = state.turn === 'w' ? 'b' : 'w';
+  const pushedPawn = state.board.get(pawnSquare);
+
+  return !state.board.has(square)
+    && !state.board.has(originSquare)
+    && pushedPawn?.type === 'p'
+    && pushedPawn.color === expectedPawnColor;
+}
+
 export function stateFromFen(Chess, fen) {
   const chess = new Chess(fen);
   const board = new Map();
@@ -37,18 +59,52 @@ export function stateFromFen(Chess, fen) {
   });
   const whiteRights = chess.getCastlingRights('w');
   const blackRights = chess.getCastlingRights('b');
-  const [, , , enPassant = '-', halfmoveClock = '0', fullmoveNumber = '1'] = chess.fen({ forceEnpassantSquare: true }).split(' ');
-  return {
+  const [, , , requestedEnPassant = '-', halfmoveClock = '0', fullmoveNumber = '1'] = chess.fen({ forceEnpassantSquare: true }).split(' ');
+  const state = {
     board,
     turn: chess.turn(),
     castling: {
       w: { k: Boolean(whiteRights.k), q: Boolean(whiteRights.q) },
       b: { k: Boolean(blackRights.k), q: Boolean(blackRights.q) },
     },
-    enPassant,
+    enPassant: requestedEnPassant,
     halfmoveClock: Number(halfmoveClock),
     fullmoveNumber: Number(fullmoveNumber),
   };
+  if (!isValidEnPassantSquare(state)) state.enPassant = '-';
+  return state;
+}
+
+export function validateEditorFen(Chess, fen) {
+  const source = String(fen || '').trim();
+  if (!source) throw new Error('FEN пустая.');
+
+  // The default chess.js constructor performs strict six-field FEN validation.
+  const chess = new Chess(source);
+  const state = stateFromFen(Chess, source);
+  const sourceFields = source.split(/\s+/);
+  if (sourceFields.length !== 6) throw new Error('FEN должна содержать ровно шесть полей.');
+  if (sourceFields[3] !== state.enPassant) {
+    throw new Error('Поле en passant не соответствует стороне хода или расположению пешки.');
+  }
+
+  const has = (square, color, type) => {
+    const piece = state.board.get(square);
+    return piece?.color === color && piece?.type === type;
+  };
+  const validCastling = [
+    ['K', has('e1', 'w', 'k') && has('h1', 'w', 'r')],
+    ['Q', has('e1', 'w', 'k') && has('a1', 'w', 'r')],
+    ['k', has('e8', 'b', 'k') && has('h8', 'b', 'r')],
+    ['q', has('e8', 'b', 'k') && has('a8', 'b', 'r')],
+  ];
+  for (const [right, valid] of validCastling) {
+    if (sourceFields[2].includes(right) && !valid) {
+      throw new Error(`Право рокировки ${right} указано без короля или ладьи на исходном поле.`);
+    }
+  }
+
+  return chess.fen({ forceEnpassantSquare: true });
 }
 
 export function serializeFen(state) {
@@ -80,7 +136,7 @@ export function serializeFen(state) {
   if (state.castling.b.k && has('e8', 'b', 'k') && has('h8', 'b', 'r')) rights.push('k');
   if (state.castling.b.q && has('e8', 'b', 'k') && has('a8', 'b', 'r')) rights.push('q');
 
-  const enPassant = state.enPassant ?? '-';
+  const enPassant = isValidEnPassantSquare(state) ? (state.enPassant ?? '-') : '-';
   const halfmoveClock = Number.isInteger(state.halfmoveClock) && state.halfmoveClock >= 0
     ? state.halfmoveClock
     : 0;
@@ -393,6 +449,7 @@ export class PositionEditor {
       this.clearError();
       return true;
     } catch (error) {
+      console.error('[PositionEditor] Ошибка загрузки FEN:', { fen: source, error });
       this.setError(`Не удалось загрузить FEN: ${error instanceof Error ? error.message : 'проверьте формат позиции.'}`);
       this.elements.fenInput.focus?.();
       return false;
@@ -509,17 +566,22 @@ export class PositionEditor {
   apply() {
     this.clearError();
     if (countKings(this.state, 'w') !== 1 || countKings(this.state, 'b') !== 1) {
-      this.setError('Для применения позиции разместите на доске ровно по одному белому и чёрному королю.');
+      const error = new Error('Для применения позиции разместите на доске ровно по одному белому и чёрному королю.');
+      console.error('[PositionEditor] Ошибка валидации FEN:', { fen: serializeFen(this.state), error });
+      this.setError(error.message);
       return false;
     }
 
     const fen = serializeFen(this.state);
+    console.info('[PositionEditor] Сформирован FEN:', fen);
     try {
-      const accepted = this.onApply(fen);
+      const validatedFen = validateEditorFen(this.Chess, fen);
+      const accepted = this.onApply(validatedFen);
       if (accepted) this.close();
       else if (!this.elements.error.textContent) this.setError('Не удалось применить эту позицию.');
       return Boolean(accepted);
     } catch (error) {
+      console.error('[PositionEditor] Ошибка валидации/применения FEN:', { fen, error });
       this.setError(error instanceof Error ? error.message : 'Не удалось применить эту позицию.');
       return false;
     }

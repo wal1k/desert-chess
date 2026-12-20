@@ -227,7 +227,7 @@
     import { animatePieceMovement } from './animations.js';
     import { updateLastMoveSquares } from './colorsquares.js?v=20261220-classified-squares';
     import { playMoveSound } from './sounds.js?v=20261220-move-sounds';
-    import { PositionEditor } from './position-editor.js?v=20261220-fen-input';
+    import { PositionEditor } from './position-editor.js?v=20261220-custom-fen-validation';
 
     const Wintr = window.WintrChess.create({ Chess });
     const { MOVE_CATEGORIES, classifyMove, summarizeAccuracy, evaluationToWinPercent } = Wintr;
@@ -1126,7 +1126,10 @@
         getFlipped: () => flipped,
         onApply: (fen) => {
           try {
-            const nextGame = new Chess(fen, { skipValidation: true });
+            // Validate custom positions with chess.js before they can reach Stockfish.
+            const nextGame = new Chess(fen);
+            const validatedFen = nextGame.fen({ forceEnpassantSquare: true });
+            console.info('[Stockfish] Применение проверенного FEN из редактора:', validatedFen);
             startingFen = nextGame.fen();
             variationLines.reset(startingFen, []);
             records = variationLines.getActiveLine();
@@ -1134,9 +1137,10 @@
             selected = null;
                   closePromotion();
             game = nextGame;
-            resetAnalysisCache();
+            resetAnalysisCache({ restartEngine: true });
             return true;
           } catch (error) {
+            console.error('[Stockfish] Ошибка проверки/применения кастомного FEN:', { fen, error });
             positionEditor?.setError(error instanceof Error ? error.message : 'Не удалось применить позицию.');
             return false;
           }
@@ -1248,6 +1252,8 @@
     let engineWorker = null;
     let engineReady = false;
     let engineMultiPVConfigured = false;
+    let engineUciInitialized = false;
+    let engineRestartPending = false;
     let engineBusy = false;
     let stopRequested = false;
     let engineStopReason = null;
@@ -1276,6 +1282,23 @@
       // after Stockfish answers this stop with bestmove.
       engineWorker.postMessage('stop');
       return true;
+    }
+
+    function sendEngineNewGameHandshake() {
+      if (!engineWorker || !engineUciInitialized || engineBusy) return false;
+      engineRestartPending = false;
+      engineReady = false;
+      engineMultiPVConfigured = false;
+      try {
+        engineWorker.postMessage('ucinewgame');
+        engineWorker.postMessage('isready');
+        console.info('[Stockfish] Сброс состояния UCI: ucinewgame → isready; ожидание readyok.');
+        return true;
+      } catch (error) {
+        console.error('[Stockfish] Не удалось перезапустить состояние UCI:', error);
+        handleEngineFailure();
+        return false;
+      }
     }
 
     function getAnalysisEntry(fen) {
@@ -1349,7 +1372,7 @@
       $('engineResult').textContent = `Оценка ${evaluationText(entry)}${depth}${best}${pending}`;
     }
 
-    function resetAnalysisCache({ preserveReport = false } = {}) {
+    function resetAnalysisCache({ preserveReport = false, restartEngine = false } = {}) {
       analysisEpoch += 1;
       analysisCache.clear();
       engineQueue.length = 0;
@@ -1379,7 +1402,17 @@
       } else if (analysisReportMode !== 'none') {
         renderAnalysisProgressReport('Новая партия загружена · запустите анализ для построения оценки.');
       }
-      if (engineWorker && engineBusy && !stopRequested) {
+      if (restartEngine) {
+        const canRestartImmediately = Boolean(engineWorker && engineUciInitialized && engineReady && !engineBusy);
+        engineRestartPending = true;
+        engineReady = false;
+        engineMultiPVConfigured = false;
+        if (engineBusy) {
+          requestEngineStop('position-reset');
+        } else if (canRestartImmediately) {
+          sendEngineNewGameHandshake();
+        }
+      } else if (engineWorker && engineBusy && !stopRequested) {
         requestEngineStop('reset');
       }
       updateEvaluationBar();
@@ -1402,6 +1435,7 @@
       engineStopReason = null;
       engineReady = false;
       engineMultiPVConfigured = false;
+      engineUciInitialized = false;
       engineWorker = null;
       currentSearchFen = null;
       const failedFens = new Set(engineQueue);
@@ -1422,6 +1456,7 @@
       if (engineWorker) return true;
       try {
         engineMultiPVConfigured = false;
+        engineUciInitialized = false;
         const supportsMultiThread = window.crossOriginIsolated
           && typeof SharedArrayBuffer !== 'undefined';
         engineSupportsMultiThread = supportsMultiThread;
@@ -2121,6 +2156,7 @@
       if (line === 'uciok') {
         engineReady = false;
         engineMultiPVConfigured = false;
+        engineUciInitialized = true;
 
         // Configure the threaded build before isready. The readyok response
         // confirms Stockfish has applied all options before analysis begins.
@@ -2138,10 +2174,21 @@
         // Apply the same memory and MultiPV settings in both engine builds.
         engineWorker.postMessage('setoption name Hash value 32');
         engineWorker.postMessage('setoption name MultiPV value 2');
+        if (engineRestartPending) {
+          engineRestartPending = false;
+          engineWorker.postMessage('ucinewgame');
+          console.info('[Stockfish] Первый запуск после редактора: ucinewgame отправлен до isready.');
+        }
         engineWorker.postMessage('isready');
         return;
       }
       if (line === 'readyok') {
+        // If the editor was applied while the initial UCI handshake was still
+        // pending, perform a second barrier after ucinewgame before any search.
+        if (engineRestartPending) {
+          sendEngineNewGameHandshake();
+          return;
+        }
         engineMultiPVConfigured = true;
         engineReady = true;
         pumpEngineQueue();
@@ -2266,6 +2313,10 @@
             requestAnimationFrame(() => updateEvaluationGraph(records, startingFen));
           }
           updateBatchProgress();
+        }
+        if (engineRestartPending) {
+          sendEngineNewGameHandshake();
+          return;
         }
         pumpEngineQueue();
       }

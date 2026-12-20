@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { Chess } from '../chess.js';
-import { PositionEditor, stateFromFen, serializeFen, countKings } from '../position-editor.js';
+import { PositionEditor, stateFromFen, serializeFen, countKings, validateEditorFen, isValidEnPassantSquare } from '../position-editor.js';
 
 const START_FEN = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1';
 
@@ -62,11 +62,11 @@ test('position completeness check requires exactly one king of each color', () =
   assert.equal(countKings(state, 'b'), 1);
 });
 
-test('editor FEN can be loaded by chess.js in skip-validation mode', () => {
-  const fen = '4k3/8/8/8/8/8/8/P3K3 w - - 0 1';
-  const chess = new Chess(fen, { skipValidation: true });
-  assert.equal(chess.get('a1').type, 'p');
-  assert.equal(chess.get('a1').color, 'w');
+test('editor FEN can be loaded by chess.js strict validation', () => {
+  const fen = '4k3/8/8/8/8/8/P7/4K3 w - - 0 1';
+  const chess = new Chess(fen);
+  assert.equal(chess.get('a2').type, 'p');
+  assert.equal(chess.get('a2').color, 'w');
   assert.ok(Array.isArray(chess.moves()));
 });
 
@@ -300,4 +300,88 @@ test('editing a loaded FEN clears stale en-passant metadata', () => {
   assert.equal(editor.state.halfmoveClock, 0);
   editor.undo();
   assert.equal(editor.state.enPassant, 'e3');
+});
+
+
+test('custom king-only setup drops stale castling flags and stays valid for chess.js', () => {
+  const state = {
+    board: new Map([
+      ['e1', { type: 'k', color: 'w' }],
+      ['e8', { type: 'k', color: 'b' }],
+    ]),
+    turn: 'w',
+    castling: { w: { k: true, q: true }, b: { k: true, q: true } },
+    enPassant: '-',
+    halfmoveClock: 0,
+    fullmoveNumber: 1,
+  };
+  const fen = serializeFen(state);
+  assert.equal(fen, '4k3/8/8/8/8/8/8/4K3 w - - 0 1');
+  assert.equal(validateEditorFen(Chess, fen), fen);
+  assert.equal(new Chess(fen).turn(), 'w');
+});
+
+test('en-passant is kept only for the correct side to move and the matching double-pushed pawn', () => {
+  const validBlackToMove = {
+    board: new Map([
+      ['e1', { type: 'k', color: 'w' }],
+      ['e8', { type: 'k', color: 'b' }],
+      ['e4', { type: 'p', color: 'w' }],
+    ]),
+    turn: 'b', castling: { w: { k: false, q: false }, b: { k: false, q: false } },
+    enPassant: 'e3', halfmoveClock: 0, fullmoveNumber: 1,
+  };
+  assert.equal(isValidEnPassantSquare(validBlackToMove), true);
+  assert.equal(serializeFen(validBlackToMove), '4k3/8/8/8/4P3/8/8/4K3 b - e3 0 1');
+
+  const invalidForTurn = { ...validBlackToMove, turn: 'w' };
+  assert.equal(isValidEnPassantSquare(invalidForTurn), false);
+  assert.match(serializeFen(invalidForTurn), / w - - 0 1$/);
+
+  const missingPushedPawn = { ...validBlackToMove, board: new Map(validBlackToMove.board) };
+  missingPushedPawn.board.delete('e4');
+  assert.equal(serializeFen(missingPushedPawn), '4k3/8/8/8/8/8/8/4K3 b - - 0 1');
+
+  const validWhiteToMove = {
+    board: new Map([
+      ['e1', { type: 'k', color: 'w' }],
+      ['e8', { type: 'k', color: 'b' }],
+      ['e5', { type: 'p', color: 'b' }],
+    ]),
+    turn: 'w', castling: { w: { k: false, q: false }, b: { k: false, q: false } },
+    enPassant: 'e6', halfmoveClock: 0, fullmoveNumber: 1,
+  };
+  assert.equal(isValidEnPassantSquare(validWhiteToMove), true);
+  assert.equal(serializeFen(validWhiteToMove), '4k3/8/8/4p3/8/8/8/4K3 w - e6 0 1');
+});
+
+test('strict final FEN validation rejects stale en-passant and castling claims', () => {
+  assert.throws(
+    () => validateEditorFen(Chess, '4k3/8/8/8/8/8/8/4K3 b - e3 0 1'),
+    /en passant/i,
+  );
+  assert.throws(
+    () => validateEditorFen(Chess, '4k3/8/8/8/8/8/8/4K3 w K - 0 1'),
+    /рокировки K/i,
+  );
+  assert.throws(
+    () => validateEditorFen(Chess, 'P3k3/8/8/8/8/8/8/4K3 w - - 0 1'),
+    /pawns are on the edge rows/i,
+  );
+});
+
+test('FEN editor apply logs and passes only strictly validated FEN to onApply', () => {
+  const editor = createTestEditor();
+  let receivedFen = null;
+  editor.onApply = fen => { receivedFen = fen; return true; };
+  const originalInfo = console.info;
+  const logs = [];
+  console.info = (...args) => logs.push(args);
+  try {
+    assert.equal(editor.apply(), true);
+  } finally {
+    console.info = originalInfo;
+  }
+  assert.equal(receivedFen, START_FEN);
+  assert.ok(logs.some(args => String(args[0]).includes('Сформирован FEN')));
 });
