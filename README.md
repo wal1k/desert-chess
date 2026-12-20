@@ -5,7 +5,8 @@ A simple, free, browser-based chess analysis website powered by Stockfish 19.
 👉 **[Open Desert Chess](https://wal1k.github.io/desert-chess/)**
 
 > **Note:** This is a hobbyist, "vibe-coded" project originally created for personal use. However, it's open to everyone! If you have ideas, feature requests, or suggestions on what to add or change, feel free to open an Issue — I’d love to hear your feedback.
-<img width="750" height="800" alt="{0A194590-7F1D-41B3-90F8-258EEB85EC60}" src="https://github.com/user-attachments/assets/b34da148-e767-4cf7-8049-9449c3616f59" />
+<img width="741" height="791" alt="{A12B638D-0F4D-4D86-9C4B-213C53417149}" src="https://github.com/user-attachments/assets/39656230-0975-4238-b2d0-1eebbacb81f7" />
+
 
 ## ✨ Features
 
